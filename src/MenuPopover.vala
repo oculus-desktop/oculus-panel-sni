@@ -103,7 +103,6 @@ public class SNI.MenuPopover : Gtk.Popover {
             child = row,
             sensitive = node.enabled
         };
-        button.add_css_class (Granite.STYLE_CLASS_FLAT);
         button.add_css_class ("flat");
 
         if (!node.has_submenu) {

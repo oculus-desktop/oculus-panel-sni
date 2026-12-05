@@ -1,7 +1,15 @@
+Variant bytes_variant (uint8[] raw) {
+    var builder = new VariantBuilder (new VariantType ("ay"));
+    foreach (var b in raw) {
+        builder.add_value (new Variant.byte (b));
+    }
+    return builder.end ();
+}
+
 void test_pixmap_decode () {
     // 2x1 ARGB32 pixmap: opaque red, transparent
     uint8[] raw = { 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
-    var data = new Variant.from_data<void*> (new VariantType ("ay"), raw, true, null);
+    var data = bytes_variant (raw);
     var entry = new Variant ("(ii@ay)", 2, 1, data);
     var pixmaps = new Variant.array (new VariantType ("(iiay)"), { entry });
 
@@ -15,7 +23,7 @@ void test_pixmap_decode () {
 
 void test_pixmap_rejects_short_data () {
     uint8[] raw = { 0xff, 0xff };
-    var data = new Variant.from_data<void*> (new VariantType ("ay"), raw, true, null);
+    var data = bytes_variant (raw);
     var entry = new Variant ("(ii@ay)", 4, 4, data);
     var pixmaps = new Variant.array (new VariantType ("(iiay)"), { entry });
     assert (SNI.IconPixmap.to_texture (pixmaps, 16) == null);
