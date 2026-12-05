@@ -13,16 +13,14 @@ public class SNI.MenuPopover : Gtk.Popover {
     private bool dirty = true;
 
     public MenuPopover (DBusMenu menu) {
-        Object (menu: menu);
+        Object (menu: menu, has_arrow: false, position: Gtk.PositionType.BOTTOM);
     }
 
     construct {
-        content = new Gtk.Box (Gtk.Orientation.VERTICAL, 0) {
-            margin_top = 3,
-            margin_bottom = 3
-        };
+        content = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
         child = content;
-        add_css_class ("menu");
+        // "indicator" gives the same margin, corner radius and padding as every other Wingpanel popover
+        add_css_class ("indicator");
         add_css_class ("sni-menu");
         ensure_css ();
 
@@ -45,6 +43,10 @@ public class SNI.MenuPopover : Gtk.Popover {
 
         css_provider = new Gtk.CssProvider ();
         css_provider.load_from_string ("""
+            popover.sni-menu.indicator > contents {
+                min-width: 12rem;
+            }
+
             popover.sni-menu contents,
             popover.sni-menu contents * {
                 color: @theme_fg_color;
@@ -53,7 +55,7 @@ public class SNI.MenuPopover : Gtk.Popover {
                 -gtk-icon-shadow: none;
             }
 
-            popover.sni-menu contents button:disabled * {
+            popover.sni-menu contents modelbutton:disabled * {
                 opacity: 0.5;
             }
         """);
@@ -108,7 +110,19 @@ public class SNI.MenuPopover : Gtk.Popover {
         }
     }
 
+    /** A menu row styled like Wingpanel.PopoverMenuItem, but it never closes the popover by itself. */
+    private class MenuRow : Gtk.Button {
+        class construct {
+            set_css_name ("modelbutton");
+        }
+
+        construct {
+            accessible_role = MENU_ITEM;
+        }
+    }
+
     private Gtk.Widget build_row (MenuNode node) {
+        // Fixed-width slot so labels line up whether or not a row has a check mark or icon
         var mark = new Gtk.Image () { pixel_size = 16 };
         if (node.toggle_type != "" && node.toggle_state == 1) {
             mark.icon_name = node.toggle_type == "radio" ? "radio-checked-symbolic" : "object-select-symbolic";
@@ -127,15 +141,17 @@ public class SNI.MenuPopover : Gtk.Popover {
         row.append (mark);
         row.append (label);
 
+        Gtk.Image? arrow = null;
         if (node.has_submenu) {
-            row.append (new Gtk.Image.from_icon_name ("pan-end-symbolic"));
+            arrow = new Gtk.Image.from_icon_name ("pan-end-symbolic");
+            row.append (arrow);
         }
 
-        var button = new Gtk.Button () {
+        var button = new MenuRow () {
             child = row,
             sensitive = node.enabled
         };
-        button.add_css_class ("flat");
+        button.update_property (Gtk.AccessibleProperty.LABEL, node.label, -1);
 
         if (!node.has_submenu) {
             button.clicked.connect (() => {
@@ -146,7 +162,7 @@ public class SNI.MenuPopover : Gtk.Popover {
         }
 
         // Submenus expand inline below their row.
-        var sub_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 0) { margin_start = 12 };
+        var sub_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 0) { margin_start = 22 };
         var revealer = new Gtk.Revealer () { child = sub_box };
         populate (sub_box, node);
 
@@ -156,6 +172,7 @@ public class SNI.MenuPopover : Gtk.Popover {
                 menu.about_to_show.begin (node.id);
             }
             revealer.reveal_child = opening;
+            arrow.icon_name = opening ? "pan-down-symbolic" : "pan-end-symbolic";
         });
 
         var wrapper = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
