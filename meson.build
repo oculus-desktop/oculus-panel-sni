@@ -5,7 +5,7 @@ project(
     meson_version: '>= 0.58'
 )
 
-gettext_name = 'io.elementary.panel.' + meson.project_name()
+gettext_name = 'com.oculusdesktop.panel.' + meson.project_name()
 i18n = import('i18n')
 
 prefix = get_option('prefix')
@@ -13,7 +13,7 @@ datadir = prefix / get_option('datadir')
 libdir = prefix / get_option('libdir')
 
 add_global_arguments('-DGETTEXT_PACKAGE="@0@"'.format(gettext_name), language: 'c')
-add_project_arguments('-DG_LOG_DOMAIN="io.elementary.panel.sni"', language: 'c')
+add_project_arguments('-DG_LOG_DOMAIN="com.oculusdesktop.panel.sni"', language: 'c')
 
 wingpanel_dep = dependency('wingpanel-9')
 wingpanel_indicatorsdir = wingpanel_dep.get_variable('indicatorsdir', pkgconfig_define: ['libdir', libdir])

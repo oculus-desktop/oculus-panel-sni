@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="addon">
-  <id>io.elementary.wingpanel.sni</id>
-  <extends>io.elementary.wingpanel</extends>
+  <id>com.oculusdesktop.wingpanel.sni</id>
+  <extends>com.oculusdesktop.wingpanel</extends>
   <name>Status Notifier Tray</name>
   <summary>Tray icons for apps using the StatusNotifierItem protocol</summary>
   <description>
