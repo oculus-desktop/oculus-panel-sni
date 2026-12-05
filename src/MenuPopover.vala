@@ -7,6 +7,8 @@
 public class SNI.MenuPopover : Gtk.Popover {
     public DBusMenu menu { get; construct; }
 
+    private static Gtk.CssProvider? css_provider = null;
+
     private Gtk.Box content;
     private bool dirty = true;
 
@@ -21,6 +23,8 @@ public class SNI.MenuPopover : Gtk.Popover {
         };
         child = content;
         add_css_class ("menu");
+        add_css_class ("sni-menu");
+        ensure_css ();
 
         menu.layout_changed.connect (() => {
             dirty = true;
@@ -28,6 +32,34 @@ public class SNI.MenuPopover : Gtk.Popover {
                 reload.begin ();
             }
         });
+    }
+
+    /**
+     * The popover is parented to a panel icon, which carries Wingpanel's ".composited-indicator"
+     * style (bold, white, drop shadow). Reset it so menu text looks like a normal menu.
+     */
+    private static void ensure_css () {
+        if (css_provider != null) {
+            return;
+        }
+
+        css_provider = new Gtk.CssProvider ();
+        css_provider.load_from_string ("""
+            popover.sni-menu contents,
+            popover.sni-menu contents * {
+                color: @theme_fg_color;
+                font-weight: normal;
+                text-shadow: none;
+                -gtk-icon-shadow: none;
+            }
+
+            popover.sni-menu contents button:disabled * {
+                opacity: 0.5;
+            }
+        """);
+        Gtk.StyleContext.add_provider_for_display (
+            Gdk.Display.get_default (), css_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
+        );
     }
 
     public async void reload () {
