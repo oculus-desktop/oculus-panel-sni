@@ -1,0 +1,8 @@
+i18n.merge_file(
+    input: 'sni.metainfo.xml.in',
+    output: 'io.elementary.wingpanel.sni.metainfo.xml',
+    type: 'xml',
+    po_dir: meson.project_source_root() / 'po',
+    install: true,
+    install_dir: datadir / 'metainfo'
+)

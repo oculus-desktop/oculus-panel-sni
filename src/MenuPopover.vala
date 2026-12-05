@@ -1,0 +1,135 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Oculus Desktop: StatusNotifierItem tray indicator. Downstream only.
+ */
+
+/** Renders a com.canonical.dbusmenu tree as a native Gtk.Popover. */
+public class SNI.MenuPopover : Gtk.Popover {
+    public DBusMenu menu { get; construct; }
+
+    private Gtk.Box content;
+    private bool dirty = true;
+
+    public MenuPopover (DBusMenu menu) {
+        Object (menu: menu);
+    }
+
+    construct {
+        content = new Gtk.Box (Gtk.Orientation.VERTICAL, 0) {
+            margin_top = 3,
+            margin_bottom = 3
+        };
+        child = content;
+        add_css_class ("menu");
+
+        menu.layout_changed.connect (() => {
+            dirty = true;
+            if (visible) {
+                reload.begin ();
+            }
+        });
+    }
+
+    public async void reload () {
+        dirty = false;
+        try {
+            var root = yield menu.get_layout ();
+            populate (content, root);
+        } catch (Error e) {
+            warning ("Could not load tray menu: %s", e.message);
+        }
+    }
+
+    public void open () {
+        if (dirty) {
+            reload.begin ((obj, res) => {
+                reload.end (res);
+                popup ();
+            });
+        } else {
+            popup ();
+        }
+    }
+
+    private void populate (Gtk.Box box, MenuNode? parent) {
+        for (var c = box.get_first_child (); c != null; c = box.get_first_child ()) {
+            box.remove (c);
+        }
+
+        if (parent == null) {
+            return;
+        }
+
+        foreach (var node in parent.children) {
+            if (!node.visible) {
+                continue;
+            }
+
+            if (node.is_separator) {
+                box.append (new Gtk.Separator (Gtk.Orientation.HORIZONTAL) {
+                    margin_top = 3,
+                    margin_bottom = 3
+                });
+            } else {
+                box.append (build_row (node));
+            }
+        }
+    }
+
+    private Gtk.Widget build_row (MenuNode node) {
+        var mark = new Gtk.Image () { pixel_size = 16 };
+        if (node.toggle_type != "" && node.toggle_state == 1) {
+            mark.icon_name = node.toggle_type == "radio" ? "radio-checked-symbolic" : "object-select-symbolic";
+        } else if (node.icon_name != "") {
+            mark.icon_name = node.icon_name;
+        }
+
+        var label = new Gtk.Label (node.label) {
+            halign = Gtk.Align.START,
+            hexpand = true,
+            ellipsize = Pango.EllipsizeMode.END,
+            max_width_chars = 40
+        };
+
+        var row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
+        row.append (mark);
+        row.append (label);
+
+        if (node.has_submenu) {
+            row.append (new Gtk.Image.from_icon_name ("pan-end-symbolic"));
+        }
+
+        var button = new Gtk.Button () {
+            child = row,
+            sensitive = node.enabled
+        };
+        button.add_css_class (Granite.STYLE_CLASS_FLAT);
+        button.add_css_class ("flat");
+
+        if (!node.has_submenu) {
+            button.clicked.connect (() => {
+                popdown ();
+                menu.send_event.begin (node.id);
+            });
+            return button;
+        }
+
+        // Submenus expand inline below their row.
+        var sub_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 0) { margin_start = 12 };
+        var revealer = new Gtk.Revealer () { child = sub_box };
+        populate (sub_box, node);
+
+        button.clicked.connect (() => {
+            var opening = !revealer.reveal_child;
+            if (opening) {
+                menu.about_to_show.begin (node.id);
+            }
+            revealer.reveal_child = opening;
+        });
+
+        var wrapper = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
+        wrapper.append (button);
+        wrapper.append (revealer);
+        return wrapper;
+    }
+}

@@ -1,0 +1,5 @@
+data/sni.metainfo.xml.in
+src/Indicator.vala
+src/Item.vala
+src/MenuPopover.vala
+src/ItemButton.vala

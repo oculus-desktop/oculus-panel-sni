@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="addon">
+  <id>io.elementary.wingpanel.sni</id>
+  <extends>io.elementary.wingpanel</extends>
+  <name>Status Notifier Tray</name>
+  <summary>Tray icons for apps using the StatusNotifierItem protocol</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="com.oculusdesktop"><name>Oculus Desktop Project</name></developer>
+  <url type="homepage">https://oculusdesktop.com/</url>
+  <releases>
+    <release version="0.1.0" date="2026-12-05"><description><p>Initial release.</p></description></release>
+  </releases>
+</component>
