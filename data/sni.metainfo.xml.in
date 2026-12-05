@@ -4,6 +4,9 @@
   <extends>io.elementary.wingpanel</extends>
   <name>Status Notifier Tray</name>
   <summary>Tray icons for apps using the StatusNotifierItem protocol</summary>
+  <description>
+    <p>Based on upstream work by elementary, Inc.</p>
+  </description>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <developer id="com.oculusdesktop"><name>Oculus Desktop Project</name></developer>
