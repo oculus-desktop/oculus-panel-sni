@@ -5,12 +5,20 @@
 
 /** Client for com.canonical.dbusmenu. */
 public class SNI.DBusMenu : Object {
-    public signal void layout_changed ();
+    /** Emitted whenever a fresh layout replaced the cached one. */
+    public signal void updated ();
 
     public string bus_name { get; construct; }
     public string object_path { get; construct; }
 
+    /** The last layout that was fetched successfully; shown immediately when the menu opens. */
+    public MenuNode? cached { get; private set; default = null; }
+    public string? last_error { get; private set; default = null; }
+
     private DBusProxy? proxy = null;
+    private bool fetching = false;
+    private bool fetch_again = false;
+    private uint refresh_timeout = 0;
 
     public DBusMenu (string bus_name, string object_path) {
         Object (bus_name: bus_name, object_path: object_path);
@@ -24,19 +32,73 @@ public class SNI.DBusMenu : Object {
 
         proxy.g_signal.connect ((sender, signal_name, parameters) => {
             if (signal_name == "LayoutUpdated" || signal_name == "ItemsPropertiesUpdated") {
-                layout_changed ();
+                schedule_refresh ();
             }
         });
     }
 
-    public async MenuNode? get_layout () throws Error {
+    /** Apps rebuild their menus in bursts (Electron does it on every state change): fetch once afterwards. */
+    private void schedule_refresh () {
+        if (refresh_timeout != 0) {
+            return;
+        }
+
+        refresh_timeout = Timeout.add (150, () => {
+            refresh_timeout = 0;
+            refresh.begin ();
+            return Source.REMOVE;
+        });
+    }
+
+    /** Fetches the layout in the background and updates the cache. Concurrent calls coalesce. */
+    public async void refresh () {
+        if (fetching) {
+            fetch_again = true;
+            return;
+        }
+
+        fetching = true;
+        do {
+            fetch_again = false;
+            try {
+                var layout = yield get_layout ();
+                // An app that is in the middle of rebuilding its menu can answer with an empty root: ask again
+                // once before believing it, and never replace a good menu with an empty one on a failure.
+                if (layout != null && !layout.has_visible_children ()) {
+                    yield sleep_ms (300);
+                    layout = yield get_layout ();
+                }
+
+                if (layout != null && (layout.has_visible_children () || cached == null)) {
+                    cached = layout;
+                    last_error = null;
+                    updated ();
+                }
+            } catch (Error e) {
+                last_error = e.message;
+                warning ("Could not load tray menu of %s: %s", bus_name, e.message);
+                updated ();
+            }
+        } while (fetch_again);
+        fetching = false;
+    }
+
+    private async void sleep_ms (uint ms) {
+        Timeout.add (ms, () => {
+            sleep_ms.callback ();
+            return Source.REMOVE;
+        });
+        yield;
+    }
+
+    private async MenuNode? get_layout () throws Error {
         if (proxy == null) {
             yield connect_proxy ();
         }
 
         // Let the app prepare dynamic menus, then fetch the full tree.
         try {
-            yield proxy.call ("AboutToShow", new Variant ("(i)", 0), DBusCallFlags.NONE, 1000);
+            yield proxy.call ("AboutToShow", new Variant ("(i)", 0), DBusCallFlags.NONE, 2000);
         } catch (Error e) {
             debug ("AboutToShow failed: %s", e.message);
         }
@@ -47,7 +109,7 @@ public class SNI.DBusMenu : Object {
             new Variant.int32 (-1),
             new Variant.strv ({})
         });
-        var reply = yield proxy.call ("GetLayout", args, DBusCallFlags.NONE, 3000);
+        var reply = yield proxy.call ("GetLayout", args, DBusCallFlags.NONE, 8000);
         return MenuNode.parse (reply.get_child_value (1));
     }
 

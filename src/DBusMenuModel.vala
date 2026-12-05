@@ -16,6 +16,15 @@ public class SNI.MenuNode : Object {
     public bool has_submenu { get; set; default = false; }
     public Gee.ArrayList<MenuNode> children { get; default = new Gee.ArrayList<MenuNode> (); }
 
+    public bool has_visible_children () {
+        foreach (var child in children) {
+            if (child.visible) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Parses a layout variant of type (ia{sv}av). */
     public static MenuNode? parse (Variant layout, int depth = 0) {
         if (depth > 16 || !layout.is_of_type (new VariantType ("(ia{sv}av)"))) {

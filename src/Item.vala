@@ -74,6 +74,9 @@ public class SNI.Item : Object {
             if (new_menu_path != menu_path) {
                 menu_path = new_menu_path;
                 menu = (menu_path != "" && menu_path != "/NO_DBUSMENU") ? new DBusMenu (bus_name, menu_path) : null;
+                if (menu != null) {
+                    menu.refresh.begin (); // so the first click already has a layout
+                }
             }
 
             changed ();

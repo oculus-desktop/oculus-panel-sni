@@ -10,7 +10,7 @@ public class SNI.MenuPopover : Gtk.Popover {
     private static Gtk.CssProvider? css_provider = null;
 
     private Gtk.Box content;
-    private bool dirty = true;
+    private ulong updated_id = 0;
 
     public MenuPopover (DBusMenu menu) {
         Object (menu: menu, has_arrow: false, position: Gtk.PositionType.BOTTOM);
@@ -24,12 +24,13 @@ public class SNI.MenuPopover : Gtk.Popover {
         add_css_class ("sni-menu");
         ensure_css ();
 
-        menu.layout_changed.connect (() => {
-            dirty = true;
-            if (visible) {
-                reload.begin ();
-            }
-        });
+        updated_id = menu.updated.connect (show_current);
+    }
+
+    ~MenuPopover () {
+        if (updated_id != 0) {
+            menu.disconnect (updated_id);
+        }
     }
 
     /**
@@ -64,31 +65,37 @@ public class SNI.MenuPopover : Gtk.Popover {
         );
     }
 
-    public async void reload () {
-        dirty = false;
-        try {
-            var root = yield menu.get_layout ();
-            populate (content, root);
-        } catch (Error e) {
-            warning ("Could not load tray menu: %s", e.message);
+    /** Rebuilds the rows from the cached layout, or shows why there are none. */
+    private void show_current () {
+        if (menu.cached != null && menu.cached.has_visible_children ()) {
+            populate (content, menu.cached);
+            return;
         }
+
+        clear (content);
+        content.append (new Gtk.Label (menu.last_error != null ? _("Menu unavailable") : _("Loading…")) {
+            margin_top = 6,
+            margin_bottom = 6,
+            margin_start = 12,
+            margin_end = 12,
+            sensitive = false
+        });
     }
 
     public void open () {
-        if (dirty) {
-            reload.begin ((obj, res) => {
-                reload.end (res);
-                popup ();
-            });
-        } else {
-            popup ();
+        show_current ();
+        popup ();
+        menu.refresh.begin (); // also covers apps that build their menu lazily; the rows update in place
+    }
+
+    private static void clear (Gtk.Box box) {
+        for (var c = box.get_first_child (); c != null; c = box.get_first_child ()) {
+            box.remove (c);
         }
     }
 
     private void populate (Gtk.Box box, MenuNode? parent) {
-        for (var c = box.get_first_child (); c != null; c = box.get_first_child ()) {
-            box.remove (c);
-        }
+        clear (box);
 
         if (parent == null) {
             return;
