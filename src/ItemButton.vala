@@ -92,11 +92,24 @@ public class SNI.ItemButton : Gtk.Box {
             return;
         }
 
-        if (popover == null) {
-            popover = new MenuPopover (item.menu);
-            popover.set_parent (this);
+        if (popover != null) {
+            return;
         }
-        popover.open ();
+
+        // A fresh popover per opening: a long-lived one left a ghost surface under the panel after closing.
+        var p = new MenuPopover (item.menu);
+        popover = p;
+        p.set_parent (this);
+        p.closed.connect (() => {
+            Idle.add (() => {
+                if (popover == p) {
+                    popover = null;
+                }
+                p.unparent ();
+                return Source.REMOVE;
+            });
+        });
+        p.open ();
     }
 
     private void update () {
