@@ -17,8 +17,16 @@ public class SNI.WatcherService : Object {
     public Gee.ArrayList<string> items = new Gee.ArrayList<string> ();
     private HashTable<string, uint> name_watches = new HashTable<string, uint> (str_hash, str_equal);
 
+    [CCode (array_length = false, array_null_terminated = true)]
     public string[] registered_status_notifier_items {
-        owned get { return items.to_array (); }
+        owned get {
+            // Must be NULL-terminated: the D-Bus property marshaller reads it as a GStrv.
+            var result = new string[items.size + 1];
+            for (int i = 0; i < items.size; i++) {
+                result[i] = items[i];
+            }
+            return result;
+        }
     }
 
     // The tray itself is the host, so one is always registered while we own the name.

@@ -41,9 +41,13 @@ public class SNI.DBusMenu : Object {
             debug ("AboutToShow failed: %s", e.message);
         }
 
-        var reply = yield proxy.call (
-            "GetLayout", new Variant ("(iias)", 0, -1, new string[0]), DBusCallFlags.NONE, 3000
-        );
+        // Not new Variant ("(iias)", ..., new string[0]): empty arrays are not valid varargs and abort.
+        var args = new Variant.tuple ({
+            new Variant.int32 (0),
+            new Variant.int32 (-1),
+            new Variant.strv ({})
+        });
+        var reply = yield proxy.call ("GetLayout", args, DBusCallFlags.NONE, 3000);
         return MenuNode.parse (reply.get_child_value (1));
     }
 
