@@ -30,6 +30,7 @@ config_file = configure_file(
 # Pure helpers shared by the indicator and the tests
 core_sources = files(
     'src/IconPixmap.vala',
+    'src/IconLookup.vala',
     'src/DBusMenuModel.vala'
 )
 

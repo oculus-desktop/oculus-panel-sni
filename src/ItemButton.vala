@@ -11,7 +11,6 @@ public class SNI.ItemButton : Gtk.Box {
 
     private Gtk.Image image;
     private MenuPopover? popover = null;
-    private Gtk.IconTheme? extra_theme = null;
 
     public ItemButton (Item item) {
         Object (item: item);
@@ -121,12 +120,11 @@ public class SNI.ItemButton : Gtk.Box {
         var pixmap = (item.status == "NeedsAttention" && item.attention_icon_pixmap != null)
             ? item.attention_icon_pixmap : item.icon_pixmap;
 
-        if (item.icon_theme_path != "") {
-            var theme = Gtk.IconTheme.get_for_display (get_display ());
-            var paths = theme.get_search_path ();
-            if (!(item.icon_theme_path in paths)) {
-                theme.add_search_path (item.icon_theme_path);
-            }
+        // The item's own directory wins over the system theme: names like "status_icon_0" clash.
+        var own = IconLookup.in_path (item.icon_theme_path, name, ICON_SIZE, scale_factor);
+        if (own != null) {
+            image.paintable = own;
+            return;
         }
 
         if (name != "" && has_icon (name)) {

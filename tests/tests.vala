@@ -49,11 +49,46 @@ void test_layout_parse () {
     assert (node.has_submenu);
 }
 
+// Two apps use the same icon name in different IconThemePath directories.
+void test_icon_path_is_per_item () {
+    if (!Gtk.init_check ()) {
+        Test.skip ("GTK needs a display to load icon themes");
+        return;
+    }
+
+    try {
+        string[] dirs = {};
+        foreach (var app in new string[] { "one", "two" }) {
+            var dir = DirUtils.make_tmp ("sni-" + app + "-XXXXXX");
+            FileUtils.set_contents (Path.build_filename (dir, "status_icon_0.png"), app);
+            dirs += dir;
+        }
+
+        foreach (var dir in dirs) {
+            var icon = SNI.IconLookup.in_path (dir, "status_icon_0", 16, 1);
+            assert (icon != null);
+            assert (icon.file.get_path () == Path.build_filename (dir, "status_icon_0.png"));
+        }
+
+        assert (SNI.IconLookup.in_path (dirs[0], "not-there", 16, 1) == null);
+        assert (SNI.IconLookup.in_path (dirs[0], "image-missing", 16, 1) == null);
+        assert (SNI.IconLookup.in_path ("", "status_icon_0", 16, 1) == null);
+
+        foreach (var dir in dirs) {
+            FileUtils.remove (Path.build_filename (dir, "status_icon_0.png"));
+            DirUtils.remove (dir);
+        }
+    } catch (Error e) {
+        error (e.message);
+    }
+}
+
 public int main (string[] args) {
     Test.init (ref args);
     Test.add_func ("/sni/pixmap/decode", test_pixmap_decode);
     Test.add_func ("/sni/pixmap/short", test_pixmap_rejects_short_data);
     Test.add_func ("/sni/menu/mnemonics", test_mnemonics);
     Test.add_func ("/sni/menu/parse", test_layout_parse);
+    Test.add_func ("/sni/icon/per-item-path", test_icon_path_is_per_item);
     return Test.run ();
 }

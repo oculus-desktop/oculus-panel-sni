@@ -8,4 +8,4 @@ StatusNotifierItem (system tray) indicator for Wingpanel on Oculus Desktop.
 
 Downstream only: elementary does not accept AI-assisted contributions, so this is never sent upstream. See Oculus ADR 0007.
 
-Known gaps: not compiled yet; no host-registration name (`org.kde.StatusNotifierHost-*`); menus open at the item, not at pointer coordinates; keyboard navigation inside menus is plain Gtk focus.
+Known gaps: no host-registration name (`org.kde.StatusNotifierHost-*`); menus open at the item, not at pointer coordinates; keyboard navigation inside menus is plain Gtk focus.
