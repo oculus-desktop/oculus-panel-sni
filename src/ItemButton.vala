@@ -5,6 +5,11 @@
 
 /** The panel icon for one tray item: handles clicks, middle click and scroll. */
 public class SNI.ItemButton : Gtk.Box {
+    class construct {
+        // Wingpanel's stylesheet pads and highlights "indicator > revealer": the same cell as a native indicator
+        set_css_name ("indicator");
+    }
+
     private const int ICON_SIZE = 16;
 
     public Item item { get; construct; }
@@ -18,15 +23,12 @@ public class SNI.ItemButton : Gtk.Box {
 
     construct {
         image = new Gtk.Image () { pixel_size = ICON_SIZE };
-        append (image);
-        margin_start = 3;
-        margin_end = 3;
+        var cell = new Gtk.Revealer () { child = image, reveal_child = true, transition_type = Gtk.RevealerTransitionType.NONE };
+        append (cell);
 
         var click = new Gtk.GestureClick () { button = 0 };
         click.pressed.connect ((n, x, y) => {
             click.set_state (Gtk.EventSequenceState.CLAIMED); // keep Wingpanel from opening its own popover
-        });
-        click.released.connect ((n, x, y) => {
             switch (click.get_current_button ()) {
                 case Gdk.BUTTON_PRIMARY:
                     primary ();
@@ -99,7 +101,9 @@ public class SNI.ItemButton : Gtk.Box {
         var p = new MenuPopover (item.menu);
         popover = p;
         p.set_parent (this);
+        set_state_flags (Gtk.StateFlags.CHECKED, false); // the highlight a native indicator has while its popover is open
         p.closed.connect (() => {
+            unset_state_flags (Gtk.StateFlags.CHECKED);
             Idle.add (() => {
                 if (popover == p) {
                     popover = null;

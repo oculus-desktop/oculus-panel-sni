@@ -17,7 +17,7 @@ public class SNI.Indicator : Wingpanel.Indicator {
         GLib.Intl.bindtextdomain (GETTEXT_PACKAGE, LOCALEDIR);
         GLib.Intl.bind_textdomain_codeset (GETTEXT_PACKAGE, "UTF-8");
 
-        box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
+        box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0); // each item brings its own padded cell
 
         manager = new Manager ();
         manager.item_added.connect ((b, p) => add_item.begin (b, p));
