@@ -29,17 +29,7 @@ public class SNI.ItemButton : Gtk.Box {
         var click = new Gtk.GestureClick () { button = 0 };
         click.pressed.connect ((n, x, y) => {
             click.set_state (Gtk.EventSequenceState.CLAIMED); // keep Wingpanel from opening its own popover
-            switch (click.get_current_button ()) {
-                case Gdk.BUTTON_PRIMARY:
-                    primary ();
-                    break;
-                case Gdk.BUTTON_MIDDLE:
-                    item.secondary_activate.begin ();
-                    break;
-                case Gdk.BUTTON_SECONDARY:
-                    secondary ();
-                    break;
-            }
+            press (click.get_current_button ());
         });
         add_controller (click);
 
@@ -69,6 +59,21 @@ public class SNI.ItemButton : Gtk.Box {
     ~ItemButton () {
         if (popover != null) {
             popover.unparent ();
+        }
+    }
+
+    /** What a press of one mouse button does. */
+    public void press (uint button) {
+        switch (button) {
+            case Gdk.BUTTON_PRIMARY:
+                primary ();
+                break;
+            case Gdk.BUTTON_MIDDLE:
+                item.secondary_activate.begin ();
+                break;
+            case Gdk.BUTTON_SECONDARY:
+                secondary ();
+                break;
         }
     }
 

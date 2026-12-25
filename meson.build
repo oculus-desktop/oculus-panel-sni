@@ -34,6 +34,15 @@ core_sources = files(
     'src/DBusMenuModel.vala'
 )
 
+ui_sources = files(
+    'src/Indicator.vala',
+    'src/Watcher.vala',
+    'src/Item.vala',
+    'src/DBusMenu.vala',
+    'src/MenuPopover.vala',
+    'src/ItemButton.vala'
+)
+
 dependencies = [
     dependency('glib-2.0'),
     dependency('gobject-2.0'),
@@ -47,14 +56,7 @@ dependencies = [
 shared_module(
     meson.project_name(),
     core_sources,
-    files(
-        'src/Indicator.vala',
-        'src/Watcher.vala',
-        'src/Item.vala',
-        'src/DBusMenu.vala',
-        'src/MenuPopover.vala',
-        'src/ItemButton.vala'
-    ),
+    ui_sources,
     config_file,
     dependencies: dependencies,
     install: true,

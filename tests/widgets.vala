@@ -1,0 +1,606 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * The tray against fake StatusNotifierItem and dbusmenu services on a private session bus.
+ */
+
+struct Pixmap {
+    int width;
+    int height;
+    uint8[] data;
+}
+
+[DBus (name = "org.kde.StatusNotifierItem")]
+class FakeItem : Object {
+    public string id { get; set; default = "fake-id"; }
+    public string title { get; set; default = ""; }
+    public string status { get; set; default = "Active"; }
+    public string icon_name { get; set; default = ""; }
+    public string attention_icon_name { get; set; default = ""; }
+    public string icon_theme_path { get; set; default = ""; }
+    public bool item_is_menu { get; set; default = false; }
+    public ObjectPath menu { owned get; set; default = new ObjectPath ("/NO_DBUSMENU"); }
+    public Pixmap[] icon_pixmap { owned get; set; default = new Pixmap[0]; }
+
+    [DBus (visible = false)]
+    public string[] calls = {};
+
+    public signal void new_status ();
+
+    public void secondary_activate (int x, int y) throws Error {
+        calls += "SecondaryActivate";
+    }
+
+    public void context_menu (int x, int y) throws Error {
+        calls += "ContextMenu";
+    }
+
+    public void scroll (int delta, string orientation) throws Error {
+        calls += "Scroll %d %s".printf (delta, orientation);
+    }
+}
+
+/* Separate because an item without Activate is a case of its own */
+[DBus (name = "org.kde.StatusNotifierItem")]
+class ActivatableItem : Object {
+    [DBus (visible = false)]
+    public int activated = 0;
+
+    public string title { owned get { return "Activatable"; } }
+    public ObjectPath menu { owned get { return new ObjectPath ("/Menu"); } }
+
+    public void activate (int x, int y) throws Error {
+        activated++;
+    }
+}
+
+[DBus (name = "com.canonical.dbusmenu")]
+class FakeMenu : Object {
+    [DBus (visible = false)]
+    public Variant layout = empty_layout ();
+    [DBus (visible = false)]
+    public int fetches = 0;
+    [DBus (visible = false)]
+    public int[] clicked = {};
+    [DBus (visible = false)]
+    public int[] shown = {};
+    [DBus (visible = false)]
+    public bool fail = false;
+
+    public signal void layout_updated (uint revision, int parent);
+
+    public bool about_to_show (int id) throws Error {
+        shown += id;
+        return false;
+    }
+
+    public void get_layout (
+        int parent, int depth, string[] names, out uint revision,
+        [DBus (signature = "(ia{sv}av)")] out Variant tree
+    ) throws Error {
+        fetches++;
+        if (fail) {
+            throw new IOError.FAILED ("menu is broken");
+        }
+
+        revision = 1;
+        tree = layout;
+    }
+
+    public void event (int id, string event_id, Variant data, uint timestamp) throws Error {
+        if (event_id == "clicked") {
+            clicked += id;
+        }
+    }
+}
+
+[DBus (name = "org.kde.StatusNotifierWatcher")]
+class FakeWatcher : Object {
+    [DBus (visible = false)]
+    public string[] items = {};
+
+    public string[] registered_status_notifier_items { owned get { return items; } }
+
+    public signal void status_notifier_item_registered (string service);
+    public signal void status_notifier_item_unregistered (string service);
+}
+
+Variant node (int id, string label, Variant[] children = {}, string key = "", Variant? value = null, int state = -1) {
+    var props = new VariantDict ();
+    if (label != "") {
+        props.insert_value ("label", new Variant.string (label));
+    }
+    if (key != "") {
+        props.insert_value (key, value);
+    }
+    if (state >= 0) {
+        props.insert_value ("toggle-state", new Variant.int32 (state));
+    }
+    var kids = new VariantBuilder (new VariantType ("av"));
+    foreach (var child in children) {
+        kids.add ("v", child);
+    }
+    return new Variant ("(i@a{sv}@av)", id, props.end (), kids.end ());
+}
+
+Variant empty_layout () {
+    return node (0, "");
+}
+
+Variant sample_layout () {
+    return node (0, "", {
+        node (1, "_Open"),
+        node (2, "", {}, "type", new Variant.string ("separator")),
+        node (3, "Hidden", {}, "visible", new Variant.boolean (false)),
+        node (4, "Off", {}, "enabled", new Variant.boolean (false)),
+        node (5, "More", { node (6, "Deep") }),
+        node (7, "Checked", {}, "toggle-type", new Variant.string ("checkmark"), 1),
+        node (10, "Chosen", {}, "toggle-type", new Variant.string ("radio"), 1),
+        node (8, "Iconed", {}, "icon-name", new Variant.string ("folder"))
+    });
+}
+
+delegate bool Check ();
+
+void pump (uint ms) {
+    bool done = false;
+    Timeout.add (ms, () => {
+        done = true;
+        return Source.REMOVE;
+    });
+    while (!done) {
+        MainContext.default ().iteration (true);
+    }
+}
+
+void wait_for (Check check, string what) {
+    var end = get_monotonic_time () + 10 * TimeSpan.SECOND;
+    while (!check ()) {
+        if (get_monotonic_time () > end) {
+            error ("timed out waiting for %s", what);
+        }
+        pump (10);
+    }
+}
+
+/** Widgets of one CSS name below @root, in order. */
+void collect (Gtk.Widget root, string css_name, GenericArray<Gtk.Widget> found) {
+    for (var child = root.get_first_child (); child != null; child = child.get_next_sibling ()) {
+        if (child.get_css_name () == css_name) {
+            found.add (child);
+        }
+        collect (child, css_name, found);
+    }
+}
+
+GenericArray<Gtk.Widget> all (Gtk.Widget root, string css_name) {
+    var found = new GenericArray<Gtk.Widget> ();
+    collect (root, css_name, found);
+    return found;
+}
+
+string row_text (Gtk.Widget row) {
+    var labels = all (row, "label");
+    return labels.length > 0 ? ((Gtk.Label) labels[0]).label : "";
+}
+
+Gtk.Button? find_row (Gtk.Widget root, string text) {
+    var rows = all (root, "modelbutton");
+    for (int i = 0; i < rows.length; i++) {
+        if (row_text (rows[i]) == text) {
+            return (Gtk.Button) rows[i];
+        }
+    }
+    return null;
+}
+
+SNI.MenuPopover? popover_of (Gtk.Widget button) {
+    for (var child = button.get_first_child (); child != null; child = child.get_next_sibling ()) {
+        if (child is SNI.MenuPopover) {
+            return (SNI.MenuPopover) child;
+        }
+    }
+    return null;
+}
+
+Gtk.Image image_of (Gtk.Widget button) {
+    return (Gtk.Image) ((Gtk.Revealer) button.get_first_child ()).child;
+}
+
+Gtk.Window window_with (Gtk.Widget child) {
+    var window = new Gtk.Window () { child = child };
+    window.present ();
+    return window;
+}
+
+/* A client of the bus of its own, so that leaving it looks like an application quitting */
+DBusConnection new_client () throws Error {
+    return new DBusConnection.for_address_sync (
+        BusType.SESSION.get_address_sync (),
+        DBusConnectionFlags.AUTHENTICATION_CLIENT | DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+    );
+}
+
+SNI.Item load_item (string bus_name, string path) {
+    var item = new SNI.Item (bus_name, path);
+    bool done = false;
+    item.init.begin ((o, res) => {
+        assert (item.init.end (res));
+        done = true;
+    });
+    wait_for (() => done, "item");
+    return item;
+}
+
+void test_split_service () {
+    string name, path;
+    SNI.WatcherService.split_service ("/Some/Item", ":1.5", out name, out path);
+    assert (name == ":1.5" && path == "/Some/Item");
+    SNI.WatcherService.split_service (":1.9/Other", ":1.5", out name, out path);
+    assert (name == ":1.9" && path == "/Other");
+    SNI.WatcherService.split_service ("org.example.App", ":1.5", out name, out path);
+    assert (name == "org.example.App" && path == "/StatusNotifierItem");
+}
+
+void test_item_and_button () throws Error {
+    var bus = Bus.get_sync (BusType.SESSION);
+    var fake = new FakeItem () { icon_name = "folder", menu = new ObjectPath ("/NO_DBUSMENU") };
+    var id = bus.register_object ("/Plain", fake);
+    var item = load_item (bus.unique_name, "/Plain");
+    assert (item.title == "fake-id"); // no Title: the Id stands in
+    assert (item.status == "Active");
+    assert (item.menu == null);
+
+    var button = new SNI.ItemButton (item);
+    var window = window_with (button);
+    assert (button.visible);
+    assert (button.tooltip_text == "fake-id");
+    assert (image_of (button).icon_name == "folder");
+
+    // Without a menu the items' own methods are asked
+    button.press (Gdk.BUTTON_MIDDLE);
+    button.press (Gdk.BUTTON_SECONDARY);
+    wait_for (() => fake.calls.length == 2, "clicks");
+    assert ("SecondaryActivate" in fake.calls);
+    assert ("ContextMenu" in fake.calls);
+
+    var controllers = button.observe_controllers ();
+    for (uint i = 0; i < controllers.get_n_items (); i++) {
+        var scroll = controllers.get_item (i) as Gtk.EventControllerScroll;
+        if (scroll != null) {
+            bool handled;
+            Signal.emit_by_name (scroll, "scroll", 0.0, -1.0, out handled);
+            assert (handled);
+            Signal.emit_by_name (scroll, "scroll", 1.0, 0.0, out handled);
+        }
+    }
+    wait_for (() => fake.calls.length == 4, "scrolls");
+    assert ("Scroll -1 vertical" in fake.calls);
+    assert ("Scroll 1 horizontal" in fake.calls);
+
+    // New* signals re-read the properties
+    fake.status = "Passive";
+    fake.new_status ();
+    wait_for (() => !button.visible, "passive item to hide");
+
+    fake.status = "NeedsAttention";
+    fake.attention_icon_name = "dialog-warning";
+    fake.title = "Look";
+    fake.new_status ();
+    wait_for (() => button.visible, "attention");
+    assert (image_of (button).icon_name == "dialog-warning");
+    assert (button.tooltip_text == "Look");
+
+    // An unknown name with pixel data shows the pixels
+    fake.status = "Active";
+    fake.icon_name = "no-such-icon-anywhere";
+    Pixmap pixmap = { 1, 1, { 0xff, 0x10, 0x20, 0x30 } };
+    fake.icon_pixmap = { pixmap };
+    fake.new_status ();
+    wait_for (() => image_of (button).paintable is Gdk.Texture, "pixmap");
+
+    fake.icon_pixmap = new Pixmap[0];
+    fake.new_status ();
+    wait_for (() => image_of (button).icon_name == "no-such-icon-anywhere", "missing name");
+
+    fake.icon_name = "/absolute/path.png";
+    fake.new_status ();
+    wait_for (() => image_of (button).icon_name == "/absolute/path.png", "absolute path");
+
+    fake.icon_name = "";
+    fake.new_status ();
+    wait_for (() => image_of (button).icon_name == "image-missing", "no icon at all");
+
+    // The item's own icon folder wins
+    var dir = DirUtils.make_tmp ("sni-own-XXXXXX");
+    var file = Path.build_filename (dir, "folder.png");
+    FileUtils.set_contents (file, "x");
+    fake.icon_theme_path = dir;
+    fake.icon_name = "folder";
+    fake.new_status ();
+    wait_for (() => {
+        var own = image_of (button).paintable as Gtk.IconPaintable;
+        return own != null && own.file != null && own.file.get_path () == file;
+    }, "own icon");
+    FileUtils.remove (file);
+    DirUtils.remove (dir);
+
+    window.destroy ();
+    bus.unregister_object (id);
+}
+
+void test_menu_popover () throws Error {
+    var bus = Bus.get_sync (BusType.SESSION);
+    var fake_menu = new FakeMenu () { layout = sample_layout () };
+    var menu_id = bus.register_object ("/Menu", fake_menu);
+    var fake = new ActivatableItem ();
+    var id = bus.register_object ("/Act", fake);
+
+    var item = load_item (bus.unique_name, "/Act");
+    assert (item.menu != null);
+    wait_for (() => item.menu.cached != null, "layout");
+
+    var button = new SNI.ItemButton (item);
+    var window = window_with (button);
+
+    // A primary click activates an item that is not only a menu
+    button.press (Gdk.BUTTON_PRIMARY);
+    wait_for (() => fake.activated == 1, "activate");
+    assert (popover_of (button) == null);
+
+    button.press (Gdk.BUTTON_SECONDARY);
+    var popover = popover_of (button);
+    assert (popover != null);
+    assert (Gtk.StateFlags.CHECKED in button.get_state_flags ());
+    button.press (Gdk.BUTTON_SECONDARY); // already open: no second popover
+    assert (popover_of (button) == popover);
+
+    assert (find_row (popover, "Open") != null);
+    assert (find_row (popover, "Hidden") == null);
+    assert (!find_row (popover, "Off").sensitive);
+    assert (all (popover, "separator").length == 1);
+    var checked = all (find_row (popover, "Checked"), "image");
+    assert (((Gtk.Image) checked[0]).icon_name == "object-select-symbolic");
+    var chosen = all (find_row (popover, "Chosen"), "image");
+    assert (((Gtk.Image) chosen[0]).icon_name == "radio-checked-symbolic");
+    var iconed = all (find_row (popover, "Iconed"), "image");
+    assert (((Gtk.Image) iconed[0]).icon_name == "folder");
+
+    // A submenu opens inline and tells the application
+    var more = find_row (popover, "More");
+    var revealer = (Gtk.Revealer) more.get_next_sibling ();
+    assert (!revealer.reveal_child);
+    more.clicked ();
+    assert (revealer.reveal_child);
+    wait_for (() => 5 in fake_menu.shown, "about to show submenu");
+    var arrows = all (more, "image");
+    assert (((Gtk.Image) arrows[arrows.length - 1]).icon_name == "pan-down-symbolic");
+    more.clicked ();
+    assert (!revealer.reveal_child);
+    assert (((Gtk.Image) arrows[arrows.length - 1]).icon_name == "pan-end-symbolic");
+
+    // The application rebuilding its menu updates the open popover, in one fetch per burst
+    var before = fake_menu.fetches;
+    fake_menu.layout = node (0, "", { node (9, "Fresh") });
+    fake_menu.layout_updated (2, 0);
+    fake_menu.layout_updated (3, 0);
+    wait_for (() => find_row (popover, "Fresh") != null, "new rows");
+    pump (400);
+    assert (fake_menu.fetches == before + 1);
+
+    // An empty answer is asked for twice and does not replace a good menu
+    before = fake_menu.fetches;
+    fake_menu.layout = empty_layout ();
+    bool done = false;
+    item.menu.refresh.begin (() => done = true);
+    wait_for (() => done, "empty refresh");
+    assert (fake_menu.fetches == before + 2);
+    assert (find_row (popover, "Fresh") != null);
+
+    // Choosing a row sends the event and closes the menu
+    find_row (popover, "Fresh").clicked ();
+    wait_for (() => 9 in fake_menu.clicked, "clicked event");
+    wait_for (() => popover_of (button) == null, "popover to go");
+    assert (!(Gtk.StateFlags.CHECKED in button.get_state_flags ()));
+
+    window.destroy ();
+    bus.unregister_object (id);
+    bus.unregister_object (menu_id);
+}
+
+void test_menu_states () throws Error {
+    var bus = Bus.get_sync (BusType.SESSION);
+    var fake_menu = new FakeMenu () { fail = true };
+    var menu_id = bus.register_object ("/Broken", fake_menu);
+
+    var menu = new SNI.DBusMenu (bus.unique_name, "/Broken");
+    var popover = new SNI.MenuPopover (menu);
+    var button = new Gtk.Button ();
+    var window = window_with (button);
+    popover.set_parent (button);
+    popover.open ();
+    assert (((Gtk.Label) all (popover, "label")[0]).label == "Loading…");
+    wait_for (() => menu.last_error != null, "error");
+    assert ("menu is broken" in menu.last_error);
+    assert (((Gtk.Label) all (popover, "label")[0]).label == "Menu unavailable");
+
+    // It recovers once the application answers again
+    fake_menu.fail = false;
+    fake_menu.layout = sample_layout ();
+    bool done = false;
+    menu.refresh.begin (() => done = true);
+    wait_for (() => done, "recovery");
+    assert (menu.last_error == null);
+    assert (find_row (popover, "Open") != null);
+
+    popover.unparent ();
+    window.destroy ();
+    bus.unregister_object (menu_id);
+}
+
+/* Items that only have a menu show it on primary click, also when Activate turns out to be missing */
+void test_menu_only_items () throws Error {
+    var bus = Bus.get_sync (BusType.SESSION);
+    var fake_menu = new FakeMenu () { layout = sample_layout () };
+    var menu_id = bus.register_object ("/OnlyMenu", fake_menu);
+
+    foreach (var is_menu in new bool[] { true, false }) {
+        var fake = new FakeItem () { item_is_menu = is_menu, menu = new ObjectPath ("/OnlyMenu") };
+        var path = is_menu ? "/IsMenu" : "/NoActivate";
+        var id = bus.register_object (path, fake);
+        var item = load_item (bus.unique_name, path);
+        assert (item.item_is_menu == is_menu);
+
+        var button = new SNI.ItemButton (item);
+        var window = window_with (button);
+        button.press (Gdk.BUTTON_PRIMARY);
+        wait_for (() => popover_of (button) != null, "menu");
+        popover_of (button).popdown ();
+        wait_for (() => popover_of (button) == null, "closed");
+        window.destroy ();
+        bus.unregister_object (id);
+    }
+
+    bus.unregister_object (menu_id);
+}
+
+void register_item (DBusConnection client, string service) throws Error {
+    bool done = false;
+    client.call.begin (
+        "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher",
+        "RegisterStatusNotifierItem", new Variant ("(s)", service), null, DBusCallFlags.NONE, -1, null,
+        (o, res) => {
+            try {
+                client.call.end (res);
+            } catch (Error e) {
+                error (e.message);
+            }
+            done = true;
+        }
+    );
+    wait_for (() => done, "registration");
+}
+
+string[] registered (DBusConnection client) throws Error {
+    Variant? reply = null;
+    client.call.begin (
+        "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "org.freedesktop.DBus.Properties",
+        "Get", new Variant ("(ss)", "org.kde.StatusNotifierWatcher", "RegisteredStatusNotifierItems"),
+        null, DBusCallFlags.NONE, -1, null,
+        (o, res) => {
+            try {
+                reply = client.call.end (res);
+            } catch (Error e) {
+                error (e.message);
+            }
+        }
+    );
+    wait_for (() => reply != null, "item list");
+    return reply.get_child_value (0).get_variant ().dup_strv ();
+}
+
+/* The whole indicator: it is the watcher, and items come and go with their applications */
+void test_indicator () throws Error {
+    var module = Module.open (null, ModuleFlags.LAZY);
+    assert (get_indicator (module, Wingpanel.ServerType.GREETER) == null);
+
+    var indicator = get_indicator (module, Wingpanel.ServerType.SESSION);
+    assert (indicator.code_name == "sni");
+    assert (indicator.get_widget () == null);
+    var box = (Gtk.Box) indicator.get_display_widget ();
+    var window = window_with (box);
+
+    var client = new_client ();
+    var fake = new FakeItem () { icon_name = "folder" };
+    client.register_object ("/StatusNotifierItem", fake);
+    var owner = Bus.get_sync (BusType.SESSION);
+    wait_for (() => {
+        try {
+            var reply = owner.call_sync (
+                "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner",
+                new Variant ("(s)", "org.kde.StatusNotifierWatcher"), null, DBusCallFlags.NONE, -1
+            );
+            return reply.get_child_value (0).get_boolean ();
+        } catch (Error e) {
+            return false;
+        }
+    }, "watcher name");
+
+    register_item (client, "/StatusNotifierItem");
+    register_item (client, "/StatusNotifierItem"); // twice is once
+    wait_for (() => box.get_first_child () != null, "tray button");
+    pump (200);
+    assert (box.get_first_child ().get_next_sibling () == null);
+    assert (indicator.visible);
+    assert (registered (client).length == 1);
+    assert (registered (client)[0] == client.unique_name + "/StatusNotifierItem");
+
+    client.close_sync ();
+    wait_for (() => box.get_first_child () == null, "button to go");
+    assert (!indicator.visible);
+    assert (registered (owner).length == 0);
+
+    // An application that quits before its item was read leaves nothing behind
+    var brief = new_client ();
+    register_item (brief, "/StatusNotifierItem");
+    brief.close_sync ();
+    pump (500);
+    assert (box.get_first_child () == null);
+    assert (!indicator.visible);
+
+    window.destroy ();
+}
+
+/* Another tray already owns the watcher name: follow its items */
+void test_follow () throws Error {
+    var other = new_client ();
+    var watcher = new FakeWatcher ();
+    watcher.items = { "org.example.First/Item" };
+    other.register_object ("/StatusNotifierWatcher", watcher);
+    var reply = other.call_sync (
+        "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
+        new Variant ("(su)", "org.kde.StatusNotifierWatcher", 0), null, DBusCallFlags.NONE, -1
+    );
+    assert (reply.get_child_value (0).get_uint32 () == 1);
+
+    var manager = new SNI.Manager ();
+    string[] added = {};
+    string[] removed = {};
+    manager.item_added.connect ((name, path) => added += name + " " + path);
+    manager.item_removed.connect ((name, path) => removed += name + " " + path);
+
+    wait_for (() => added.length == 1, "existing item");
+    assert (added[0] == "org.example.First /Item");
+
+    watcher.status_notifier_item_registered ("org.example.Second");
+    wait_for (() => added.length == 2, "new item");
+    assert (added[1] == "org.example.Second /StatusNotifierItem");
+
+    watcher.status_notifier_item_unregistered ("/no/owner"); // unusable without a sender
+    watcher.status_notifier_item_unregistered ("org.example.First/Item");
+    wait_for (() => removed.length > 0, "removal");
+    assert (removed.length == 1);
+    assert (removed[0] == "org.example.First /Item");
+}
+
+int main (string[] args) {
+    if (!Gtk.init_check ()) {
+        return 77;
+    }
+
+    try {
+        if (args.length > 1) {
+            test_follow ();
+        } else {
+            test_split_service ();
+            test_item_and_button ();
+            test_menu_popover ();
+            test_menu_states ();
+            test_menu_only_items ();
+            test_indicator ();
+        }
+    } catch (Error e) {
+        error (e.message);
+    }
+
+    return 0;
+}
