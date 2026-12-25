@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
- * The tray against fake StatusNotifierItem and dbusmenu services on a private session bus.
+ * The tray against fake StatusNotifierItem and dbusmenu services on a session bus of the test's own.
  */
 
 struct Pixmap {
@@ -555,6 +555,12 @@ void test_indicator () throws Error {
 
 /* Another tray already owns the watcher name: follow its items */
 void test_follow () throws Error {
+    // In a process of its own: the indicator of another case would still own the watcher name
+    if (!Test.subprocess ()) {
+        Test.trap_subprocess (null, 60 * TimeSpan.SECOND, TestSubprocessFlags.DEFAULT);
+        Test.trap_assert_passed ();
+        return;
+    }
     var other = new_client ();
     var watcher = new FakeWatcher ();
     watcher.items = { "org.example.First/Item" };
@@ -585,25 +591,69 @@ void test_follow () throws Error {
     assert_cmpstr (removed[0], CompareOperator.EQ, "org.example.First /Item");
 }
 
+// Kept until the process ends, when its daemon is stopped with it
+TestDBus test_bus;
+
 int main (string[] args) {
+    Test.init (ref args);
+    Log.set_always_fatal (LogLevelFlags.LEVEL_ERROR | LogLevelFlags.LEVEL_CRITICAL);
+
+    var x11 = Environment.get_variable ("DISPLAY");
+    var wayland = Environment.get_variable ("WAYLAND_DISPLAY");
+    test_bus = new TestDBus (TestDBusFlags.NONE);
+    test_bus.up (); // which forgets the display
+    if (x11 != null) {
+        Environment.set_variable ("DISPLAY", x11, true);
+    }
+    if (wayland != null) {
+        Environment.set_variable ("WAYLAND_DISPLAY", wayland, true);
+    }
     if (!Gtk.init_check ()) {
         return 77;
     }
 
-    try {
-        if (args.length > 1) {
-            test_follow ();
-        } else {
-            test_split_service ();
+    Test.add_func ("/tray/split-service", test_split_service);
+    Test.add_func ("/tray/item-and-button", () => {
+        try {
             test_item_and_button ();
-            test_menu_popover ();
-            test_menu_states ();
-            test_menu_only_items ();
-            test_indicator ();
+        } catch (Error e) {
+            assert_no_error (e);
         }
-    } catch (Error e) {
-        error (e.message);
-    }
-
-    return 0;
+    });
+    Test.add_func ("/tray/menu-popover", () => {
+        try {
+            test_menu_popover ();
+        } catch (Error e) {
+            assert_no_error (e);
+        }
+    });
+    Test.add_func ("/tray/menu-states", () => {
+        try {
+            test_menu_states ();
+        } catch (Error e) {
+            assert_no_error (e);
+        }
+    });
+    Test.add_func ("/tray/menu-only-items", () => {
+        try {
+            test_menu_only_items ();
+        } catch (Error e) {
+            assert_no_error (e);
+        }
+    });
+    Test.add_func ("/tray/indicator", () => {
+        try {
+            test_indicator ();
+        } catch (Error e) {
+            assert_no_error (e);
+        }
+    });
+    Test.add_func ("/tray/follow", () => {
+        try {
+            test_follow ();
+        } catch (Error e) {
+            assert_no_error (e);
+        }
+    });
+    return Test.run ();
 }

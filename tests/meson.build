@@ -12,8 +12,7 @@ test_exe = executable(
 
 test('sni-tests', test_exe)
 
-# Needs a display (exits 77 without one) and a session bus of its own
-dbus_run_session = find_program('dbus-run-session', required: false)
+# Needs a display (exits 77 without one) and starts a session bus of its own
 
 widget_tests = executable(
     'sni-widget-tests',
@@ -25,7 +24,6 @@ widget_tests = executable(
     build_by_default: false
 )
 
-if dbus_run_session.found()
-    test('tray', dbus_run_session, args: ['--', widget_tests], depends: widget_tests)
-    test('tray-follows-another-watcher', dbus_run_session, args: ['--', widget_tests, 'follow'], depends: widget_tests)
+if find_program('dbus-daemon', required: false).found()
+    test('tray', widget_tests, timeout: 90)
 endif
