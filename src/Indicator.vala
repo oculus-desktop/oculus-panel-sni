@@ -13,6 +13,9 @@ public class SNI.Indicator : Wingpanel.Indicator {
         Object (code_name: "sni");
     }
 
+    // Items still being read: one whose application quits meanwhile must not get a button
+    private GenericSet<string> loading = new GenericSet<string> (str_hash, str_equal);
+
     construct {
         GLib.Intl.bindtextdomain (GETTEXT_PACKAGE, LOCALEDIR);
         GLib.Intl.bind_textdomain_codeset (GETTEXT_PACKAGE, "UTF-8");
@@ -26,12 +29,14 @@ public class SNI.Indicator : Wingpanel.Indicator {
 
     private async void add_item (string bus_name, string path) {
         var key = bus_name + path;
-        if (buttons.contains (key)) {
+        if (buttons.contains (key) || loading.contains (key)) {
             return;
         }
 
+        loading.add (key);
         var item = new Item (bus_name, path);
-        if (!(yield item.init ()) || buttons.contains (key)) {
+        var ok = yield item.init ();
+        if (!loading.remove (key) || !ok) {
             return;
         }
 
@@ -42,6 +47,7 @@ public class SNI.Indicator : Wingpanel.Indicator {
     }
 
     private void remove_item (string key) {
+        loading.remove (key);
         ItemButton? button = buttons[key];
         if (button == null) {
             return;

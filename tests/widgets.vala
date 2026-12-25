@@ -550,6 +550,23 @@ void test_indicator () throws Error {
     assert_null (box.get_first_child ());
     assert_false (indicator.visible);
 
+    // Nor one that quits while still being asked about its item
+    var silent = new_client ();
+    var asked = 0;
+    silent.add_filter ((connection, message, incoming) => {
+        if (incoming && message.get_member () == "GetAll") {
+            AtomicInt.inc (ref asked);
+            return null; // never answered
+        }
+        return message;
+    });
+    register_item (silent, "/StatusNotifierItem");
+    wait_for (() => AtomicInt.get (ref asked) > 0, "the question");
+    silent.close_sync ();
+    pump (500);
+    assert_null (box.get_first_child ());
+    assert_false (indicator.visible);
+
     window.destroy ();
 }
 
