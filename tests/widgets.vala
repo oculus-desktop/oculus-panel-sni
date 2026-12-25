@@ -224,7 +224,7 @@ SNI.Item load_item (string bus_name, string path) {
     var item = new SNI.Item (bus_name, path);
     bool done = false;
     item.init.begin ((o, res) => {
-        assert (item.init.end (res));
+        assert_true (item.init.end (res));
         done = true;
     });
     wait_for (() => done, "item");
@@ -234,11 +234,14 @@ SNI.Item load_item (string bus_name, string path) {
 void test_split_service () {
     string name, path;
     SNI.WatcherService.split_service ("/Some/Item", ":1.5", out name, out path);
-    assert (name == ":1.5" && path == "/Some/Item");
+    assert_cmpstr (name, CompareOperator.EQ, ":1.5");
+    assert_cmpstr (path, CompareOperator.EQ, "/Some/Item");
     SNI.WatcherService.split_service (":1.9/Other", ":1.5", out name, out path);
-    assert (name == ":1.9" && path == "/Other");
+    assert_cmpstr (name, CompareOperator.EQ, ":1.9");
+    assert_cmpstr (path, CompareOperator.EQ, "/Other");
     SNI.WatcherService.split_service ("org.example.App", ":1.5", out name, out path);
-    assert (name == "org.example.App" && path == "/StatusNotifierItem");
+    assert_cmpstr (name, CompareOperator.EQ, "org.example.App");
+    assert_cmpstr (path, CompareOperator.EQ, "/StatusNotifierItem");
 }
 
 void test_item_and_button () throws Error {
@@ -246,22 +249,22 @@ void test_item_and_button () throws Error {
     var fake = new FakeItem () { icon_name = "folder", menu = new ObjectPath ("/NO_DBUSMENU") };
     var id = bus.register_object ("/Plain", fake);
     var item = load_item (bus.unique_name, "/Plain");
-    assert (item.title == "fake-id"); // no Title: the Id stands in
-    assert (item.status == "Active");
-    assert (item.menu == null);
+    assert_cmpstr (item.title, CompareOperator.EQ, "fake-id"); // no Title: the Id stands in
+    assert_cmpstr (item.status, CompareOperator.EQ, "Active");
+    assert_null (item.menu);
 
     var button = new SNI.ItemButton (item);
     var window = window_with (button);
-    assert (button.visible);
-    assert (button.tooltip_text == "fake-id");
-    assert (image_of (button).icon_name == "folder");
+    assert_true (button.visible);
+    assert_cmpstr (button.tooltip_text, CompareOperator.EQ, "fake-id");
+    assert_cmpstr (image_of (button).icon_name, CompareOperator.EQ, "folder");
 
     // Without a menu the items' own methods are asked
     button.press (Gdk.BUTTON_MIDDLE);
     button.press (Gdk.BUTTON_SECONDARY);
     wait_for (() => fake.calls.length == 2, "clicks");
-    assert ("SecondaryActivate" in fake.calls);
-    assert ("ContextMenu" in fake.calls);
+    assert_true ("SecondaryActivate" in fake.calls);
+    assert_true ("ContextMenu" in fake.calls);
 
     var controllers = button.observe_controllers ();
     for (uint i = 0; i < controllers.get_n_items (); i++) {
@@ -269,13 +272,13 @@ void test_item_and_button () throws Error {
         if (scroll != null) {
             bool handled;
             Signal.emit_by_name (scroll, "scroll", 0.0, -1.0, out handled);
-            assert (handled);
+            assert_true (handled);
             Signal.emit_by_name (scroll, "scroll", 1.0, 0.0, out handled);
         }
     }
     wait_for (() => fake.calls.length == 4, "scrolls");
-    assert ("Scroll -1 vertical" in fake.calls);
-    assert ("Scroll 1 horizontal" in fake.calls);
+    assert_true ("Scroll -1 vertical" in fake.calls);
+    assert_true ("Scroll 1 horizontal" in fake.calls);
 
     // New* signals re-read the properties
     fake.status = "Passive";
@@ -287,8 +290,8 @@ void test_item_and_button () throws Error {
     fake.title = "Look";
     fake.new_status ();
     wait_for (() => button.visible, "attention");
-    assert (image_of (button).icon_name == "dialog-warning");
-    assert (button.tooltip_text == "Look");
+    assert_cmpstr (image_of (button).icon_name, CompareOperator.EQ, "dialog-warning");
+    assert_cmpstr (button.tooltip_text, CompareOperator.EQ, "Look");
 
     // An unknown name with pixel data shows the pixels
     fake.status = "Active";
@@ -336,7 +339,7 @@ void test_menu_popover () throws Error {
     var id = bus.register_object ("/Act", fake);
 
     var item = load_item (bus.unique_name, "/Act");
-    assert (item.menu != null);
+    assert_nonnull (item.menu);
     wait_for (() => item.menu.cached != null, "layout");
 
     var button = new SNI.ItemButton (item);
@@ -345,38 +348,38 @@ void test_menu_popover () throws Error {
     // A primary click activates an item that is not only a menu
     button.press (Gdk.BUTTON_PRIMARY);
     wait_for (() => fake.activated == 1, "activate");
-    assert (popover_of (button) == null);
+    assert_null (popover_of (button));
 
     button.press (Gdk.BUTTON_SECONDARY);
     var popover = popover_of (button);
-    assert (popover != null);
-    assert (Gtk.StateFlags.CHECKED in button.get_state_flags ());
+    assert_nonnull (popover);
+    assert_true (Gtk.StateFlags.CHECKED in button.get_state_flags ());
     button.press (Gdk.BUTTON_SECONDARY); // already open: no second popover
-    assert (popover_of (button) == popover);
+    assert_true (popover_of (button) == popover);
 
-    assert (find_row (popover, "Open") != null);
-    assert (find_row (popover, "Hidden") == null);
-    assert (!find_row (popover, "Off").sensitive);
-    assert (all (popover, "separator").length == 1);
+    assert_nonnull (find_row (popover, "Open"));
+    assert_null (find_row (popover, "Hidden"));
+    assert_false (find_row (popover, "Off").sensitive);
+    assert_cmpint (all (popover, "separator").length, CompareOperator.EQ, 1);
     var checked = all (find_row (popover, "Checked"), "image");
-    assert (((Gtk.Image) checked[0]).icon_name == "object-select-symbolic");
+    assert_cmpstr (((Gtk.Image) checked[0]).icon_name, CompareOperator.EQ, "object-select-symbolic");
     var chosen = all (find_row (popover, "Chosen"), "image");
-    assert (((Gtk.Image) chosen[0]).icon_name == "radio-checked-symbolic");
+    assert_cmpstr (((Gtk.Image) chosen[0]).icon_name, CompareOperator.EQ, "radio-checked-symbolic");
     var iconed = all (find_row (popover, "Iconed"), "image");
-    assert (((Gtk.Image) iconed[0]).icon_name == "folder");
+    assert_cmpstr (((Gtk.Image) iconed[0]).icon_name, CompareOperator.EQ, "folder");
 
     // A submenu opens inline and tells the application
     var more = find_row (popover, "More");
     var revealer = (Gtk.Revealer) more.get_next_sibling ();
-    assert (!revealer.reveal_child);
+    assert_false (revealer.reveal_child);
     more.clicked ();
-    assert (revealer.reveal_child);
+    assert_true (revealer.reveal_child);
     wait_for (() => 5 in fake_menu.shown, "about to show submenu");
     var arrows = all (more, "image");
-    assert (((Gtk.Image) arrows[arrows.length - 1]).icon_name == "pan-down-symbolic");
+    assert_cmpstr (((Gtk.Image) arrows[arrows.length - 1]).icon_name, CompareOperator.EQ, "pan-down-symbolic");
     more.clicked ();
-    assert (!revealer.reveal_child);
-    assert (((Gtk.Image) arrows[arrows.length - 1]).icon_name == "pan-end-symbolic");
+    assert_false (revealer.reveal_child);
+    assert_cmpstr (((Gtk.Image) arrows[arrows.length - 1]).icon_name, CompareOperator.EQ, "pan-end-symbolic");
 
     // The application rebuilding its menu updates the open popover, in one fetch per burst
     var before = fake_menu.fetches;
@@ -385,7 +388,7 @@ void test_menu_popover () throws Error {
     fake_menu.layout_updated (3, 0);
     wait_for (() => find_row (popover, "Fresh") != null, "new rows");
     pump (400);
-    assert (fake_menu.fetches == before + 1);
+    assert_cmpint (fake_menu.fetches, CompareOperator.EQ, before + 1);
 
     // An empty answer is asked for twice and does not replace a good menu
     before = fake_menu.fetches;
@@ -393,14 +396,14 @@ void test_menu_popover () throws Error {
     bool done = false;
     item.menu.refresh.begin (() => done = true);
     wait_for (() => done, "empty refresh");
-    assert (fake_menu.fetches == before + 2);
-    assert (find_row (popover, "Fresh") != null);
+    assert_cmpint (fake_menu.fetches, CompareOperator.EQ, before + 2);
+    assert_nonnull (find_row (popover, "Fresh"));
 
     // Choosing a row sends the event and closes the menu
     find_row (popover, "Fresh").clicked ();
     wait_for (() => 9 in fake_menu.clicked, "clicked event");
     wait_for (() => popover_of (button) == null, "popover to go");
-    assert (!(Gtk.StateFlags.CHECKED in button.get_state_flags ()));
+    assert_false (Gtk.StateFlags.CHECKED in button.get_state_flags ());
 
     window.destroy ();
     bus.unregister_object (id);
@@ -418,10 +421,10 @@ void test_menu_states () throws Error {
     var window = window_with (button);
     popover.set_parent (button);
     popover.open ();
-    assert (((Gtk.Label) all (popover, "label")[0]).label == "Loading…");
+    assert_cmpstr (((Gtk.Label) all (popover, "label")[0]).label, CompareOperator.EQ, "Loading…");
     wait_for (() => menu.last_error != null, "error");
-    assert ("menu is broken" in menu.last_error);
-    assert (((Gtk.Label) all (popover, "label")[0]).label == "Menu unavailable");
+    assert_true ("menu is broken" in menu.last_error);
+    assert_cmpstr (((Gtk.Label) all (popover, "label")[0]).label, CompareOperator.EQ, "Menu unavailable");
 
     // It recovers once the application answers again
     fake_menu.fail = false;
@@ -429,8 +432,8 @@ void test_menu_states () throws Error {
     bool done = false;
     menu.refresh.begin (() => done = true);
     wait_for (() => done, "recovery");
-    assert (menu.last_error == null);
-    assert (find_row (popover, "Open") != null);
+    assert_null (menu.last_error);
+    assert_nonnull (find_row (popover, "Open"));
 
     popover.unparent ();
     window.destroy ();
@@ -448,7 +451,7 @@ void test_menu_only_items () throws Error {
         var path = is_menu ? "/IsMenu" : "/NoActivate";
         var id = bus.register_object (path, fake);
         var item = load_item (bus.unique_name, path);
-        assert (item.item_is_menu == is_menu);
+        assert_true (item.item_is_menu == is_menu);
 
         var button = new SNI.ItemButton (item);
         var window = window_with (button);
@@ -501,11 +504,11 @@ string[] registered (DBusConnection client) throws Error {
 /* The whole indicator: it is the watcher, and items come and go with their applications */
 void test_indicator () throws Error {
     var module = Module.open (null, ModuleFlags.LAZY);
-    assert (get_indicator (module, Wingpanel.ServerType.GREETER) == null);
+    assert_null (get_indicator (module, Wingpanel.ServerType.GREETER));
 
     var indicator = get_indicator (module, Wingpanel.ServerType.SESSION);
-    assert (indicator.code_name == "sni");
-    assert (indicator.get_widget () == null);
+    assert_cmpstr (indicator.code_name, CompareOperator.EQ, "sni");
+    assert_null (indicator.get_widget ());
     var box = (Gtk.Box) indicator.get_display_widget ();
     var window = window_with (box);
 
@@ -529,23 +532,23 @@ void test_indicator () throws Error {
     register_item (client, "/StatusNotifierItem"); // twice is once
     wait_for (() => box.get_first_child () != null, "tray button");
     pump (200);
-    assert (box.get_first_child ().get_next_sibling () == null);
-    assert (indicator.visible);
-    assert (registered (client).length == 1);
-    assert (registered (client)[0] == client.unique_name + "/StatusNotifierItem");
+    assert_null (box.get_first_child ().get_next_sibling ());
+    assert_true (indicator.visible);
+    assert_cmpint (registered (client).length, CompareOperator.EQ, 1);
+    assert_cmpstr (registered (client)[0], CompareOperator.EQ, client.unique_name + "/StatusNotifierItem");
 
     client.close_sync ();
     wait_for (() => box.get_first_child () == null, "button to go");
-    assert (!indicator.visible);
-    assert (registered (owner).length == 0);
+    assert_false (indicator.visible);
+    assert_cmpint (registered (owner).length, CompareOperator.EQ, 0);
 
     // An application that quits before its item was read leaves nothing behind
     var brief = new_client ();
     register_item (brief, "/StatusNotifierItem");
     brief.close_sync ();
     pump (500);
-    assert (box.get_first_child () == null);
-    assert (!indicator.visible);
+    assert_null (box.get_first_child ());
+    assert_false (indicator.visible);
 
     window.destroy ();
 }
@@ -560,7 +563,7 @@ void test_follow () throws Error {
         "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
         new Variant ("(su)", "org.kde.StatusNotifierWatcher", 0), null, DBusCallFlags.NONE, -1
     );
-    assert (reply.get_child_value (0).get_uint32 () == 1);
+    assert_cmpuint (reply.get_child_value (0).get_uint32 (), CompareOperator.EQ, 1);
 
     var manager = new SNI.Manager ();
     string[] added = {};
@@ -569,17 +572,17 @@ void test_follow () throws Error {
     manager.item_removed.connect ((name, path) => removed += name + " " + path);
 
     wait_for (() => added.length == 1, "existing item");
-    assert (added[0] == "org.example.First /Item");
+    assert_cmpstr (added[0], CompareOperator.EQ, "org.example.First /Item");
 
     watcher.status_notifier_item_registered ("org.example.Second");
     wait_for (() => added.length == 2, "new item");
-    assert (added[1] == "org.example.Second /StatusNotifierItem");
+    assert_cmpstr (added[1], CompareOperator.EQ, "org.example.Second /StatusNotifierItem");
 
     watcher.status_notifier_item_unregistered ("/no/owner"); // unusable without a sender
     watcher.status_notifier_item_unregistered ("org.example.First/Item");
     wait_for (() => removed.length > 0, "removal");
-    assert (removed.length == 1);
-    assert (removed[0] == "org.example.First /Item");
+    assert_cmpint (removed.length, CompareOperator.EQ, 1);
+    assert_cmpstr (removed[0], CompareOperator.EQ, "org.example.First /Item");
 }
 
 int main (string[] args) {

@@ -14,11 +14,11 @@ void test_pixmap_decode () {
     var pixmaps = new Variant.array (new VariantType ("(iiay)"), { entry });
 
     var texture = SNI.IconPixmap.to_texture (pixmaps, 16);
-    assert (texture != null);
-    assert (texture.width == 2);
-    assert (texture.height == 1);
+    assert_nonnull (texture);
+    assert_cmpint (texture.width, CompareOperator.EQ, 2);
+    assert_cmpint (texture.height, CompareOperator.EQ, 1);
 
-    assert (SNI.IconPixmap.to_texture (null, 16) == null);
+    assert_null (SNI.IconPixmap.to_texture (null, 16));
 }
 
 void test_pixmap_rejects_short_data () {
@@ -26,12 +26,12 @@ void test_pixmap_rejects_short_data () {
     var data = bytes_variant (raw);
     var entry = new Variant ("(ii@ay)", 4, 4, data);
     var pixmaps = new Variant.array (new VariantType ("(iiay)"), { entry });
-    assert (SNI.IconPixmap.to_texture (pixmaps, 16) == null);
+    assert_null (SNI.IconPixmap.to_texture (pixmaps, 16));
 }
 
 void test_mnemonics () {
-    assert (SNI.MenuNode.strip_mnemonic ("_Quit") == "Quit");
-    assert (SNI.MenuNode.strip_mnemonic ("Save__As") == "Save_As");
+    assert_cmpstr (SNI.MenuNode.strip_mnemonic ("_Quit"), CompareOperator.EQ, "Quit");
+    assert_cmpstr (SNI.MenuNode.strip_mnemonic ("Save__As"), CompareOperator.EQ, "Save_As");
 }
 
 void test_layout_parse () {
@@ -43,10 +43,10 @@ void test_layout_parse () {
         new Variant.array (new VariantType ("{sv}"), {}), kids);
 
     var node = SNI.MenuNode.parse (root);
-    assert (node != null);
-    assert (node.children.size == 1);
-    assert (node.children[0].label == "Open");
-    assert (node.has_submenu);
+    assert_nonnull (node);
+    assert_cmpint (node.children.size, CompareOperator.EQ, 1);
+    assert_cmpstr (node.children[0].label, CompareOperator.EQ, "Open");
+    assert_true (node.has_submenu);
 }
 
 // Two apps use the same icon name in different IconThemePath directories.
@@ -66,13 +66,13 @@ void test_icon_path_is_per_item () {
 
         foreach (var dir in dirs) {
             var icon = SNI.IconLookup.in_path (dir, "status_icon_0", 16, 1);
-            assert (icon != null);
-            assert (icon.file.get_path () == Path.build_filename (dir, "status_icon_0.png"));
+            assert_nonnull (icon);
+            assert_cmpstr (icon.file.get_path (), CompareOperator.EQ, Path.build_filename (dir, "status_icon_0.png"));
         }
 
-        assert (SNI.IconLookup.in_path (dirs[0], "not-there", 16, 1) == null);
-        assert (SNI.IconLookup.in_path (dirs[0], "image-missing", 16, 1) == null);
-        assert (SNI.IconLookup.in_path ("", "status_icon_0", 16, 1) == null);
+        assert_null (SNI.IconLookup.in_path (dirs[0], "not-there", 16, 1));
+        assert_null (SNI.IconLookup.in_path (dirs[0], "image-missing", 16, 1));
+        assert_null (SNI.IconLookup.in_path ("", "status_icon_0", 16, 1));
 
         foreach (var dir in dirs) {
             FileUtils.remove (Path.build_filename (dir, "status_icon_0.png"));
