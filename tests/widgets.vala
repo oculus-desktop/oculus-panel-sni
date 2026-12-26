@@ -214,10 +214,12 @@ Gtk.Window window_with (Gtk.Widget child) {
 
 /* A client of the bus of its own, so that leaving it looks like an application quitting */
 DBusConnection new_client () throws Error {
-    return new DBusConnection.for_address_sync (
+    var client = new DBusConnection.for_address_sync (
         BusType.SESSION.get_address_sync (),
         DBusConnectionFlags.AUTHENTICATION_CLIENT | DBusConnectionFlags.MESSAGE_BUS_CONNECTION
     );
+    clients += client;
+    return client;
 }
 
 SNI.Item load_item (string bus_name, string path) {
@@ -229,6 +231,40 @@ SNI.Item load_item (string bus_name, string path) {
     });
     wait_for (() => done, "item");
     return item;
+}
+
+/* Fixture of the cases that put stand-ins on the bus: the test's connection to export them on, taken off it again
+ * afterwards together with the other applications' connections and every window */
+DBusConnection bus;
+uint[] exported;
+DBusConnection[] clients;
+
+void set_up (void* fixture) {
+    exported = {};
+    clients = {};
+    try {
+        bus = Bus.get_sync (BusType.SESSION);
+    } catch (IOError e) {
+        error (e.message);
+    }
+}
+
+void tear_down (void* fixture) {
+    foreach (unowned var window in Gtk.Window.list_toplevels ()) {
+        ((Gtk.Window) window).destroy ();
+    }
+    foreach (var id in exported) {
+        bus.unregister_object (id);
+    }
+    foreach (var client in clients) {
+        if (!client.is_closed ()) {
+            try {
+                client.close_sync ();
+            } catch (Error e) {
+                error (e.message);
+            }
+        }
+    }
 }
 
 void test_split_service () {
@@ -245,9 +281,8 @@ void test_split_service () {
 }
 
 void test_item_and_button () throws Error {
-    var bus = Bus.get_sync (BusType.SESSION);
     var fake = new FakeItem () { icon_name = "folder", menu = new ObjectPath ("/NO_DBUSMENU") };
-    var id = bus.register_object ("/Plain", fake);
+    exported += bus.register_object ("/Plain", fake);
     var item = load_item (bus.unique_name, "/Plain");
     assert_cmpstr (item.title, CompareOperator.EQ, "fake-id"); // no Title: the Id stands in
     assert_cmpstr (item.status, CompareOperator.EQ, "Active");
@@ -326,17 +361,13 @@ void test_item_and_button () throws Error {
     }, "own icon");
     FileUtils.remove (file);
     DirUtils.remove (dir);
-
-    window.destroy ();
-    bus.unregister_object (id);
 }
 
 void test_menu_popover () throws Error {
-    var bus = Bus.get_sync (BusType.SESSION);
     var fake_menu = new FakeMenu () { layout = sample_layout () };
-    var menu_id = bus.register_object ("/Menu", fake_menu);
+    exported += bus.register_object ("/Menu", fake_menu);
     var fake = new ActivatableItem ();
-    var id = bus.register_object ("/Act", fake);
+    exported += bus.register_object ("/Act", fake);
 
     var item = load_item (bus.unique_name, "/Act");
     assert_nonnull (item.menu);
@@ -404,16 +435,11 @@ void test_menu_popover () throws Error {
     wait_for (() => 9 in fake_menu.clicked, "clicked event");
     wait_for (() => popover_of (button) == null, "popover to go");
     assert_false (Gtk.StateFlags.CHECKED in button.get_state_flags ());
-
-    window.destroy ();
-    bus.unregister_object (id);
-    bus.unregister_object (menu_id);
 }
 
 void test_menu_states () throws Error {
-    var bus = Bus.get_sync (BusType.SESSION);
     var fake_menu = new FakeMenu () { fail = true };
-    var menu_id = bus.register_object ("/Broken", fake_menu);
+    exported += bus.register_object ("/Broken", fake_menu);
 
     var menu = new SNI.DBusMenu (bus.unique_name, "/Broken");
     var popover = new SNI.MenuPopover (menu);
@@ -436,15 +462,12 @@ void test_menu_states () throws Error {
     assert_nonnull (find_row (popover, "Open"));
 
     popover.unparent ();
-    window.destroy ();
-    bus.unregister_object (menu_id);
 }
 
 /* Items that only have a menu show it on primary click, also when Activate turns out to be missing */
 void test_menu_only_items () throws Error {
-    var bus = Bus.get_sync (BusType.SESSION);
     var fake_menu = new FakeMenu () { layout = sample_layout () };
-    var menu_id = bus.register_object ("/OnlyMenu", fake_menu);
+    exported += bus.register_object ("/OnlyMenu", fake_menu);
 
     foreach (var is_menu in new bool[] { true, false }) {
         var fake = new FakeItem () { item_is_menu = is_menu, menu = new ObjectPath ("/OnlyMenu") };
@@ -462,8 +485,6 @@ void test_menu_only_items () throws Error {
         window.destroy ();
         bus.unregister_object (id);
     }
-
-    bus.unregister_object (menu_id);
 }
 
 void register_item (DBusConnection client, string service) throws Error {
@@ -515,7 +536,7 @@ void test_indicator () throws Error {
     var client = new_client ();
     var fake = new FakeItem () { icon_name = "folder" };
     client.register_object ("/StatusNotifierItem", fake);
-    var owner = Bus.get_sync (BusType.SESSION);
+    var owner = bus;
     wait_for (() => {
         try {
             var reply = owner.call_sync (
@@ -566,8 +587,6 @@ void test_indicator () throws Error {
     pump (500);
     assert_null (box.get_first_child ());
     assert_false (indicator.visible);
-
-    window.destroy ();
 }
 
 /* Another tray already owns the watcher name: follow its items */
@@ -630,47 +649,49 @@ int main (string[] args) {
     }
 
     Test.add_func ("/tray/split-service", test_split_service);
-    Test.add_func ("/tray/item-and-button", () => {
+    var suite = new TestSuite ("tray");
+    suite.add (new TestCase ("item-and-button", set_up, (fixture) => {
         try {
             test_item_and_button ();
         } catch (Error e) {
             assert_no_error (e);
         }
-    });
-    Test.add_func ("/tray/menu-popover", () => {
+    }, tear_down));
+    suite.add (new TestCase ("menu-popover", set_up, (fixture) => {
         try {
             test_menu_popover ();
         } catch (Error e) {
             assert_no_error (e);
         }
-    });
-    Test.add_func ("/tray/menu-states", () => {
+    }, tear_down));
+    suite.add (new TestCase ("menu-states", set_up, (fixture) => {
         try {
             test_menu_states ();
         } catch (Error e) {
             assert_no_error (e);
         }
-    });
-    Test.add_func ("/tray/menu-only-items", () => {
+    }, tear_down));
+    suite.add (new TestCase ("menu-only-items", set_up, (fixture) => {
         try {
             test_menu_only_items ();
         } catch (Error e) {
             assert_no_error (e);
         }
-    });
-    Test.add_func ("/tray/indicator", () => {
+    }, tear_down));
+    suite.add (new TestCase ("indicator", set_up, (fixture) => {
         try {
             test_indicator ();
         } catch (Error e) {
             assert_no_error (e);
         }
-    });
-    Test.add_func ("/tray/follow", () => {
+    }, tear_down));
+    suite.add (new TestCase ("follow", set_up, (fixture) => {
         try {
             test_follow ();
         } catch (Error e) {
             assert_no_error (e);
         }
-    });
+    }, tear_down));
+    TestSuite.get_root ().add_suite ((owned) suite);
     return Test.run ();
 }
