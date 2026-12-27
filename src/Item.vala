@@ -23,6 +23,8 @@ public class SNI.Item : Object {
     public DBusMenu? menu { get; private set; default = null; }
 
     private DBusProxy? proxy = null;
+    private bool reading = false;
+    private bool read_again = false;
 
     public Item (string bus_name, string object_path) {
         Object (bus_name: bus_name, object_path: object_path);
@@ -36,7 +38,7 @@ public class SNI.Item : Object {
             );
             proxy.g_signal.connect ((sender, signal_name, parameters) => {
                 if (signal_name.has_prefix ("New")) {
-                    refresh.begin ();
+                    refresh_soon.begin ();
                 }
             });
             yield refresh ();
@@ -45,6 +47,24 @@ public class SNI.Item : Object {
             warning ("Could not connect to tray item %s%s: %s", bus_name, object_path, e.message);
             return false;
         }
+    }
+
+    /**
+     * Reading everything again, icon pixmaps included, for each signal of an animated icon adds up: signals that
+     * arrive while a read is on its way are answered by one more read.
+     */
+    private async void refresh_soon () {
+        if (reading) {
+            read_again = true;
+            return;
+        }
+
+        reading = true;
+        do {
+            read_again = false;
+            yield refresh ();
+        } while (read_again);
+        reading = false;
     }
 
     public async void refresh () {

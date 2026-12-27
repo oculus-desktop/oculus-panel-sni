@@ -437,6 +437,56 @@ void test_menu_popover () throws Error {
     assert_false (Gtk.StateFlags.CHECKED in button.get_state_flags ());
 }
 
+/* A closed menu's popover, and a button that is taken away, are freed */
+void test_freed () throws Error {
+    exported += bus.register_object ("/Menu", new FakeMenu () { layout = sample_layout () });
+    exported += bus.register_object ("/Act", new ActivatableItem ());
+
+    var item = load_item (bus.unique_name, "/Act");
+    wait_for (() => item.menu.cached != null, "layout");
+    var button = new SNI.ItemButton (item);
+    var window = window_with (button);
+
+    button.press (Gdk.BUTTON_SECONDARY);
+    var popover = popover_of (button);
+    wait_for (() => find_row (popover, "Open") != null, "rows");
+    var weak_popover = WeakRef (popover);
+    popover.popdown ();
+    popover = null;
+    wait_for (() => weak_popover.get () == null, "the popover to be freed");
+
+    var weak_button = WeakRef (button);
+    window.child = null;
+    button = null;
+    wait_for (() => weak_button.get () == null, "the button to be freed");
+}
+
+/* A burst of signals is answered by one read on its way and one more, not one each */
+void test_signal_burst () throws Error {
+    var fake = new FakeItem () { icon_name = "folder" };
+    exported += bus.register_object ("/Animated", fake);
+    var item = load_item (bus.unique_name, "/Animated");
+
+    int reads = 0;
+    var filter = bus.add_filter ((connection, message, incoming) => {
+        if (incoming && message.get_member () == "GetAll") {
+            AtomicInt.inc (ref reads);
+        }
+        return message;
+    });
+
+    fake.icon_name = "edit-copy";
+    for (int i = 0; i < 20; i++) {
+        fake.new_status ();
+    }
+
+    wait_for (() => item.icon_name == "edit-copy", "the new icon");
+    pump (500);
+    assert_cmpint (AtomicInt.get (ref reads), CompareOperator.GE, 1);
+    assert_cmpint (AtomicInt.get (ref reads), CompareOperator.LE, 3);
+    bus.remove_filter (filter);
+}
+
 void test_menu_states () throws Error {
     var fake_menu = new FakeMenu () { fail = true };
     exported += bus.register_object ("/Broken", fake_menu);
@@ -660,6 +710,20 @@ int main (string[] args) {
     suite.add (new TestCase ("menu-popover", set_up, (fixture) => {
         try {
             test_menu_popover ();
+        } catch (Error e) {
+            assert_no_error (e);
+        }
+    }, tear_down));
+    suite.add (new TestCase ("freed", set_up, (fixture) => {
+        try {
+            test_freed ();
+        } catch (Error e) {
+            assert_no_error (e);
+        }
+    }, tear_down));
+    suite.add (new TestCase ("signal-burst", set_up, (fixture) => {
+        try {
+            test_signal_burst ();
         } catch (Error e) {
             assert_no_error (e);
         }
