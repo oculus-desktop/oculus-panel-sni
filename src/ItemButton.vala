@@ -26,39 +26,46 @@ public class SNI.ItemButton : Gtk.Box {
         var cell = new Gtk.Revealer () { child = image, reveal_child = true, transition_type = Gtk.RevealerTransitionType.NONE };
         append (cell);
 
+        // Methods, not closures: a closure holding this button is kept by what the button itself owns, or by the item
         var click = new Gtk.GestureClick () { button = 0 };
-        click.pressed.connect ((n, x, y) => {
-            click.set_state (Gtk.EventSequenceState.CLAIMED); // keep Wingpanel from opening its own popover
-            press (click.get_current_button ());
-        });
+        click.pressed.connect (on_pressed);
         add_controller (click);
 
         var scroll = new Gtk.EventControllerScroll (
             Gtk.EventControllerScrollFlags.BOTH_AXES | Gtk.EventControllerScrollFlags.DISCRETE
         );
-        scroll.scroll.connect ((dx, dy) => {
-            if (dy != 0) {
-                item.scroll.begin ((int) dy, "vertical");
-            } else if (dx != 0) {
-                item.scroll.begin ((int) dx, "horizontal");
-            }
-            return true;
-        });
+        scroll.scroll.connect (on_scroll);
         add_controller (scroll);
 
         item.changed.connect (update);
-        item.throw_failed.connect ((method) => {
-            // Items that do not implement Activate (menu-only items) fall back to their menu.
-            if (method == "Activate") {
-                show_menu ();
-            }
-        });
+        item.throw_failed.connect (on_throw_failed);
         update ();
     }
 
     ~ItemButton () {
         if (popover != null) {
             popover.unparent ();
+        }
+    }
+
+    private void on_pressed (Gtk.GestureClick click, int n_press, double x, double y) {
+        click.set_state (Gtk.EventSequenceState.CLAIMED); // keep Wingpanel from opening its own popover
+        press (click.get_current_button ());
+    }
+
+    private bool on_scroll (double dx, double dy) {
+        if (dy != 0) {
+            item.scroll.begin ((int) dy, "vertical");
+        } else if (dx != 0) {
+            item.scroll.begin ((int) dx, "horizontal");
+        }
+        return true;
+    }
+
+    private void on_throw_failed (string method) {
+        // Items that do not implement Activate (menu-only items) fall back to their menu.
+        if (method == "Activate") {
+            show_menu ();
         }
     }
 
@@ -107,17 +114,24 @@ public class SNI.ItemButton : Gtk.Box {
         popover = p;
         p.set_parent (this);
         set_state_flags (Gtk.StateFlags.CHECKED, false); // the highlight a native indicator has while its popover is open
-        p.closed.connect (() => {
-            unset_state_flags (Gtk.StateFlags.CHECKED);
-            Idle.add (() => {
-                if (popover == p) {
-                    popover = null;
-                }
-                p.unparent ();
-                return Source.REMOVE;
-            });
-        });
+        // A method, not a closure over p: that would keep every popover, and this button, alive for good
+        p.closed.connect (on_popover_closed);
         p.open ();
+    }
+
+    private void on_popover_closed (Gtk.Popover closed) {
+        unset_state_flags (Gtk.StateFlags.CHECKED);
+        // Later: the row that closed it still has to send its event
+        Idle.add (() => {
+            var menu_popover = (MenuPopover) closed;
+            if (popover == menu_popover) {
+                popover = null;
+            }
+
+            menu_popover.release ();
+            menu_popover.unparent ();
+            return Source.REMOVE;
+        });
     }
 
     private void update () {

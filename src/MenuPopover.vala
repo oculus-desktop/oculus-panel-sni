@@ -28,9 +28,17 @@ public class SNI.MenuPopover : Gtk.Popover {
     }
 
     ~MenuPopover () {
+        release ();
+    }
+
+    /** Stops following the menu and drops the rows, whose handlers hold on to the popover. */
+    public void release () {
         if (updated_id != 0) {
             menu.disconnect (updated_id);
+            updated_id = 0;
         }
+
+        clear (content);
     }
 
     /**
