@@ -25,6 +25,7 @@ class FakeItem : Object {
     public string[] calls = {};
 
     public signal void new_status ();
+    public signal void new_icon ();
 
     public void secondary_activate (int x, int y) throws Error {
         calls += "SecondaryActivate";
@@ -487,6 +488,182 @@ void test_signal_burst () throws Error {
     bus.remove_filter (filter);
 }
 
+/* An icon that never stops signalling is read a few times a second, not back to back */
+void test_signal_stream () throws Error {
+    var fake = new FakeItem () { icon_name = "folder" };
+    exported += bus.register_object ("/Spinner", fake);
+    var item = load_item (bus.unique_name, "/Spinner");
+
+    int reads = 0;
+    var filter = bus.add_filter ((connection, message, incoming) => {
+        if (incoming && message.get_member () == "GetAll") {
+            AtomicInt.inc (ref reads);
+        }
+        return message;
+    });
+
+    var until = get_monotonic_time () + 600 * TimeSpan.MILLISECOND;
+    while (get_monotonic_time () < until) {
+        fake.new_status ();
+        pump (5);
+    }
+
+    assert_cmpint (AtomicInt.get (ref reads), CompareOperator.GE, 2);
+    assert_cmpint (AtomicInt.get (ref reads), CompareOperator.LE, 8);
+    fake.icon_name = "edit-copy";
+    fake.new_status ();
+    wait_for (() => item.icon_name == "edit-copy", "the last state");
+    bus.remove_filter (filter);
+}
+
+/* Reading the same again changes nothing */
+void test_unchanged_item () throws Error {
+    var fake = new FakeItem () { icon_name = "folder" };
+    exported += bus.register_object ("/Same", fake);
+    var item = load_item (bus.unique_name, "/Same");
+
+    int changes = 0;
+    item.changed.connect (() => changes++);
+    fake.new_status ();
+    pump (300);
+    assert_cmpint (changes, CompareOperator.EQ, 0);
+
+    fake.title = "Other";
+    fake.new_status ();
+    wait_for (() => changes == 1, "the new title");
+}
+
+/* The item's own icon folder is searched again only for another icon, or when the item says the icon is new */
+void test_own_icon_kept () throws Error {
+    var dir = DirUtils.make_tmp ("sni-kept-XXXXXX");
+    var file = Path.build_filename (dir, "spin.png");
+    FileUtils.set_contents (file, "x");
+
+    var fake = new FakeItem () { icon_name = "spin", icon_theme_path = dir };
+    exported += bus.register_object ("/Kept", fake);
+    var item = load_item (bus.unique_name, "/Kept");
+    var button = new SNI.ItemButton (item);
+    var window = window_with (button);
+    var first = image_of (button).paintable;
+    assert_true (first is Gtk.IconPaintable);
+
+    fake.title = "Renamed";
+    fake.new_status ();
+    wait_for (() => button.tooltip_text == "Renamed", "title");
+    assert_true (image_of (button).paintable == first);
+
+    // The file was written again under the same name
+    fake.new_icon ();
+    wait_for (() => image_of (button).paintable != first, "the icon to be read again");
+    assert_true (image_of (button).paintable is Gtk.IconPaintable);
+
+    FileUtils.remove (file);
+    DirUtils.remove (dir);
+}
+
+/* A new icon signalled just before a read that fails is still taken as new by the next read */
+void test_new_icon_read_fails () throws Error {
+    var dir = DirUtils.make_tmp ("sni-retry-XXXXXX");
+    var file = Path.build_filename (dir, "spin.png");
+    FileUtils.set_contents (file, "x");
+
+    var fake = new FakeItem () { icon_name = "spin", icon_theme_path = dir };
+    exported += bus.register_object ("/Retry", fake);
+    var item = load_item (bus.unique_name, "/Retry");
+    var button = new SNI.ItemButton (item);
+    var window = window_with (button);
+    var first = image_of (button).paintable;
+    assert_true (first is Gtk.IconPaintable);
+
+    int refused = 0;
+    var filter = bus.add_filter ((connection, message, incoming) => {
+        if (incoming && message.get_member () == "GetAll" && AtomicInt.compare_and_exchange (ref refused, 0, 1)) {
+            try {
+                connection.send_message (new DBusMessage.method_error_literal (
+                    message, "org.freedesktop.DBus.Error.Failed", "busy"), DBusSendMessageFlags.NONE, null);
+            } catch (Error e) {
+                error (e.message);
+            }
+            return null;
+        }
+        return message;
+    });
+
+    // The file was written again under the same name, and asking about it fails
+    fake.new_icon ();
+    wait_for (() => AtomicInt.get (ref refused) == 1, "the refused read");
+    pump (300);
+    assert_true (image_of (button).paintable == first);
+
+    // The next read finds the same properties, and the icon is still to be read again
+    fake.new_status ();
+    wait_for (() => image_of (button).paintable != first, "the icon to be read again");
+    assert_true (image_of (button).paintable is Gtk.IconPaintable);
+
+    bus.remove_filter (filter);
+    FileUtils.remove (file);
+    DirUtils.remove (dir);
+}
+
+/* A tray item that is dropped is freed with its menu, and stops listening */
+void test_item_freed () throws Error {
+    var fake_menu = new FakeMenu () { layout = sample_layout () };
+    exported += bus.register_object ("/Menu", fake_menu);
+    exported += bus.register_object ("/Act", new ActivatableItem ());
+
+    var item = load_item (bus.unique_name, "/Act");
+    wait_for (() => item.menu.cached != null, "layout");
+    var weak_item = WeakRef (item);
+    var weak_menu = WeakRef (item.menu);
+    item = null;
+    wait_for (() => weak_item.get () == null, "the item to be freed");
+    wait_for (() => weak_menu.get () == null, "the menu to be freed");
+}
+
+/* A tray button taken away while its menu is open goes, and so does the popover */
+void test_freed_while_open () throws Error {
+    exported += bus.register_object ("/Menu", new FakeMenu () { layout = sample_layout () });
+    exported += bus.register_object ("/Act", new ActivatableItem ());
+
+    var item = load_item (bus.unique_name, "/Act");
+    wait_for (() => item.menu.cached != null, "layout");
+    var button = new SNI.ItemButton (item);
+    var window = window_with (button);
+
+    button.press (Gdk.BUTTON_SECONDARY);
+    var popover = popover_of (button);
+    wait_for (() => find_row (popover, "Open") != null, "rows");
+    var weak_popover = WeakRef (popover);
+    var weak_button = WeakRef (button);
+    popover = null;
+    window.child = null;
+    button = null;
+    wait_for (() => weak_button.get () == null, "the button to be freed");
+    wait_for (() => weak_popover.get () == null, "the popover to be freed");
+}
+
+/* The same layout sent again leaves the open menu's rows alone */
+void test_same_layout () throws Error {
+    var fake_menu = new FakeMenu () { layout = sample_layout () };
+    exported += bus.register_object ("/Menu", fake_menu);
+
+    var menu = new SNI.DBusMenu (bus.unique_name, "/Menu");
+    var popover = new SNI.MenuPopover (menu);
+    var button = new Gtk.Button ();
+    var window = window_with (button);
+    popover.set_parent (button);
+    popover.open ();
+    wait_for (() => find_row (popover, "Open") != null, "rows");
+    var row = find_row (popover, "Open");
+
+    bool done = false;
+    menu.refresh.begin (() => done = true);
+    wait_for (() => done, "refresh");
+    assert_true (find_row (popover, "Open") == row);
+
+    popover.unparent ();
+}
+
 void test_menu_states () throws Error {
     var fake_menu = new FakeMenu () { fail = true };
     exported += bus.register_object ("/Broken", fake_menu);
@@ -688,6 +865,8 @@ int main (string[] args) {
     var wayland = Environment.get_variable ("WAYLAND_DISPLAY");
     test_bus = new TestDBus (TestDBusFlags.NONE);
     test_bus.up (); // which forgets the display
+    // The system bus is the test's own too, so the real one is never used
+    Environment.set_variable ("DBUS_SYSTEM_BUS_ADDRESS", test_bus.get_bus_address (), true);
     if (x11 != null) {
         Environment.set_variable ("DISPLAY", x11, true);
     }
@@ -752,6 +931,55 @@ int main (string[] args) {
     suite.add (new TestCase ("follow", set_up, (fixture) => {
         try {
             test_follow ();
+        } catch (Error e) {
+            assert_no_error (e);
+        }
+    }, tear_down));
+    suite.add (new TestCase ("signal-stream", set_up, (fixture) => {
+        try {
+            test_signal_stream ();
+        } catch (Error e) {
+            assert_no_error (e);
+        }
+    }, tear_down));
+    suite.add (new TestCase ("unchanged-item", set_up, (fixture) => {
+        try {
+            test_unchanged_item ();
+        } catch (Error e) {
+            assert_no_error (e);
+        }
+    }, tear_down));
+    suite.add (new TestCase ("own-icon-kept", set_up, (fixture) => {
+        try {
+            test_own_icon_kept ();
+        } catch (Error e) {
+            assert_no_error (e);
+        }
+    }, tear_down));
+    suite.add (new TestCase ("new-icon-read-fails", set_up, (fixture) => {
+        try {
+            test_new_icon_read_fails ();
+        } catch (Error e) {
+            assert_no_error (e);
+        }
+    }, tear_down));
+    suite.add (new TestCase ("item-freed", set_up, (fixture) => {
+        try {
+            test_item_freed ();
+        } catch (Error e) {
+            assert_no_error (e);
+        }
+    }, tear_down));
+    suite.add (new TestCase ("freed-while-open", set_up, (fixture) => {
+        try {
+            test_freed_while_open ();
+        } catch (Error e) {
+            assert_no_error (e);
+        }
+    }, tear_down));
+    suite.add (new TestCase ("same-layout", set_up, (fixture) => {
+        try {
+            test_same_layout ();
         } catch (Error e) {
             assert_no_error (e);
         }

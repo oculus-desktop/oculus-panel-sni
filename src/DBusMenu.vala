@@ -19,6 +19,7 @@ public class SNI.DBusMenu : Object {
     private bool fetching = false;
     private bool fetch_again = false;
     private uint refresh_timeout = 0;
+    private Variant? cached_data = null;
 
     public DBusMenu (string bus_name, string object_path) {
         Object (bus_name: bus_name, object_path: object_path);
@@ -61,18 +62,25 @@ public class SNI.DBusMenu : Object {
         do {
             fetch_again = false;
             try {
-                var layout = yield get_layout ();
+                var data = yield get_layout ();
+                var layout = MenuNode.parse (data);
                 // An app that is in the middle of rebuilding its menu can answer with an empty root: ask again
                 // once before believing it, and never replace a good menu with an empty one on a failure.
                 if (layout != null && !layout.has_visible_children ()) {
                     yield sleep_ms (300);
-                    layout = yield get_layout ();
+                    data = yield get_layout ();
+                    layout = MenuNode.parse (data);
                 }
 
                 if (layout != null && (layout.has_visible_children () || cached == null)) {
+                    // The same menu again is not worth rebuilding an open one for
+                    var same = cached != null && last_error == null && data.equal (cached_data);
                     cached = layout;
+                    cached_data = data;
                     last_error = null;
-                    updated ();
+                    if (!same) {
+                        updated ();
+                    }
                 }
             } catch (Error e) {
                 last_error = e.message;
@@ -91,7 +99,7 @@ public class SNI.DBusMenu : Object {
         yield;
     }
 
-    private async MenuNode? get_layout () throws Error {
+    private async Variant get_layout () throws Error {
         if (proxy == null) {
             yield connect_proxy ();
         }
@@ -110,7 +118,7 @@ public class SNI.DBusMenu : Object {
             new Variant.strv ({})
         });
         var reply = yield proxy.call ("GetLayout", args, DBusCallFlags.NONE, 8000);
-        return MenuNode.parse (reply.get_child_value (1));
+        return reply.get_child_value (1);
     }
 
     public async void send_event (int id, string event_id = "clicked") {

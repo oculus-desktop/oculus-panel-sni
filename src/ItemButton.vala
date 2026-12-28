@@ -17,6 +17,14 @@ public class SNI.ItemButton : Gtk.Box {
     private Gtk.Image image;
     private MenuPopover? popover = null;
 
+    // What the item's own icon folder was found to hold, by name: searching it reads the whole folder
+    private const uint MAX_OWN_ICONS = 32;
+    private HashTable<string, Gtk.IconPaintable?> own_icons = new HashTable<string, Gtk.IconPaintable?> (str_hash, str_equal);
+    private string own_path = "";
+    private int own_scale = 0;
+    private string own_name = "";
+    private uint own_serial = 0;
+
     public ItemButton (Item item) {
         Object (item: item);
     }
@@ -44,6 +52,7 @@ public class SNI.ItemButton : Gtk.Box {
 
     ~ItemButton () {
         if (popover != null) {
+            popover.release (); // its rows' handlers would keep it alive, following the menu
             popover.unparent ();
         }
     }
@@ -144,7 +153,7 @@ public class SNI.ItemButton : Gtk.Box {
             ? item.attention_icon_pixmap : item.icon_pixmap;
 
         // The item's own directory wins over the system theme: names like "status_icon_0" clash.
-        var own = IconLookup.in_path (item.icon_theme_path, name, ICON_SIZE, scale_factor);
+        var own = own_icon (name);
         if (own != null) {
             image.paintable = own;
             return;
@@ -163,6 +172,24 @@ public class SNI.ItemButton : Gtk.Box {
         } else {
             image.icon_name = "image-missing";
         }
+    }
+
+    private Gtk.IconPaintable? own_icon (string name) {
+        if (item.icon_theme_path != own_path || scale_factor != own_scale || own_icons.size () >= MAX_OWN_ICONS) {
+            own_icons.remove_all ();
+            own_path = item.icon_theme_path;
+            own_scale = scale_factor;
+        } else if (item.icon_serial != own_serial && name == own_name) {
+            own_icons.remove (name); // said to be new under the same name: the file was written again
+        }
+
+        own_serial = item.icon_serial;
+        own_name = name;
+        if (!own_icons.contains (name)) {
+            own_icons[name] = IconLookup.in_path (own_path, name, ICON_SIZE, own_scale);
+        }
+
+        return own_icons[name];
     }
 
     private bool has_icon (string name) {
