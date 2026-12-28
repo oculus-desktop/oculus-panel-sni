@@ -1,0 +1,34 @@
+* Mon Dec 28 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 27.0-6
+- perf: rate-limit tray reads, keep unchanged icons and menus
+
+* Sun Dec 27 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 27.0-5
+- fix: read a tray item once for a burst of its signals
+- fix: free closed tray menus and removed tray buttons
+
+* Sat Dec 26 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 27.0-4
+- test: give the tray cases that use the bus a GLib fixture
+
+* Sat Dec 26 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 27.0-3
+- fix: add no tray button for an application that quits while its item is read
+
+* Fri Dec 25 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 27.0-2
+- test: run the tray tests as GLib.Test cases on a GTestDBus bus
+- test: use GLib's test assertions
+- test: cover the tray against fake status items and menus
+
+* Fri Dec 25 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 27.0-1
+- ci: release from a green main
+- ci: run tests on pushes to main and pull requests
+
+* Wed Dec 23 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 0.1.3-1
+- Tray items match native indicators' spacing, highlight and click behaviour (0.1.3)
+
+* Wed Dec 23 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 0.1.2-1
+- Show each tray item's own icon when apps share an icon name (0.1.2)
+
+* Sat Dec 05 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 0.1.1-1
+- Prefetch and cache tray menus; never show a blank popover (0.1.1)
+
+* Sat Dec 05 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 0.1.0-1
+- Initial package
+
