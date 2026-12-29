@@ -20,10 +20,10 @@ BuildRequires:  pkgconfig(gee-0.8)
 BuildRequires:  pkgconfig(gio-2.0)
 BuildRequires:  pkgconfig(glib-2.0)
 BuildRequires:  pkgconfig(gobject-2.0)
-BuildRequires:  pkgconfig(granite-7)
+BuildRequires:  pkgconfig(granite-9)
 BuildRequires:  pkgconfig(gtk4)
-BuildRequires:  pkgconfig(wingpanel-9)
-Requires:       oculus-wingpanel >= 27.0-12
+BuildRequires:  pkgconfig(orbylispanel)
+Requires:       orbylis-panel >= 27.0-12
 
 %description
 The panel indicator that shows the tray icons of apps that use
@@ -47,7 +47,7 @@ done
 
 %files
 %license COPYING
-%{_libdir}/wingpanel-9/
+%{_libdir}/orbylispanel/
 %{_metainfodir}/com.oculusdesktop.wingpanel.sni.metainfo.xml
 
 %changelog

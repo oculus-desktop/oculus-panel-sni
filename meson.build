@@ -15,7 +15,7 @@ libdir = prefix / get_option('libdir')
 add_global_arguments('-DGETTEXT_PACKAGE="@0@"'.format(gettext_name), language: 'c')
 add_project_arguments('-DG_LOG_DOMAIN="com.oculusdesktop.panel.sni"', language: 'c')
 
-wingpanel_dep = dependency('wingpanel-9')
+wingpanel_dep = dependency('orbylispanel')
 wingpanel_indicatorsdir = wingpanel_dep.get_variable('indicatorsdir', pkgconfig_define: ['libdir', libdir])
 
 config_data = configuration_data()
@@ -49,7 +49,7 @@ dependencies = [
     dependency('gio-2.0'),
     dependency('gee-0.8'),
     dependency('gtk4', version: '>=4.10'),
-    dependency('granite-7'),
+    dependency('granite-9'),
     wingpanel_dep
 ]
 
